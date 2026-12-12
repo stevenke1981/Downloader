@@ -1,6 +1,7 @@
 //! In-process Rust protocol adapters and verified publication.
 //! Adapters own protocol I/O; this facade owns dispatch, staging and publication.
 mod ftp;
+mod github;
 mod media;
 mod metalink;
 pub mod registry;
@@ -30,6 +31,8 @@ pub fn capabilities() -> Vec<Capability> {
         "Rust YouTube video (H.264 + AAC, in-process MP4 mux)",
         "Rust YouTube audio to MP3",
         "Rust X (Twitter) post video",
+        "Rust Facebook Reels / videos",
+        "Rust GitHub source ZIP",
     ]
     .into_iter()
     .map(|name| Capability {
