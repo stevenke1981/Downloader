@@ -52,6 +52,11 @@ impl Swarm {
             SessionOptions {
                 dht: None,
                 disable_local_service_discovery: true,
+                // The tracker below answers with the seed's own address. The seed would
+                // dial itself and reject that connection, and librqbit 9.0.1's listener
+                // then leaves every handshake still pending unanswered until something
+                // else connects. Test clients caught by that stall.
+                disable_trackers: true,
                 listen: Some(ListenerOptions {
                     listen_addr: "127.0.0.1:0".parse().unwrap(),
                     ..Default::default()
