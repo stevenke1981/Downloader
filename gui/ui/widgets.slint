@@ -120,6 +120,42 @@ export component HeaderCell inherits Text {
     overflow: elide;
 }
 
+// A column header that sorts the list: a click, Enter or Space sorts, the next one reverses.
+export component SortHeader inherits Rectangle {
+    in property <string> text;
+    in property <int> column;
+    in property <int> sort-column: -1;
+    in property <bool> descending;
+    callback clicked;
+    property <bool> sorted: root.column == root.sort-column;
+    border-radius: 3px;
+    border-width: focus-scope.has-focus ? 2px : 0px;
+    border-color: Palette.accent;
+    forward-focus: focus-scope;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: !root.sorted ? "" : root.descending ? @tr("Sorted descending") : @tr("Sorted ascending");
+    accessible-action-default => { root.clicked(); }
+    background: ta.has-hover ? #eaf1f8 : transparent;
+    HorizontalLayout {
+        spacing: 3px;
+        HeaderCell { text: root.text; color: root.sorted ? Palette.accent : #555; min-width: 0px; }
+        if root.sorted: HeaderCell { text: root.descending ? "▼" : "▲"; font-size: 9px; color: Palette.accent; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    focus-scope := FocusScope {
+        width: 0px;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
 export component Bar inherits Rectangle {
     in property <float> value;
     in property <int> status;

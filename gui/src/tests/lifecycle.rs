@@ -1,124 +1,13 @@
 use super::*;
-// Runs only when explicitly selected for native screenshots.
-// It renders the real AppWindow with synthetic data, without a Manager,
-// clipboard, private history, download, or simulated native mouse input.
+use std::time::Duration;
+
+#[path = "fixture.rs"]
+mod fixture;
+
 #[test]
 #[ignore = "native rendering fixture; set DOWNLOADER_UI_SNAPSHOT for a local PPM"]
 fn render_layout_fixture() {
-    let snapshot_path = std::env::var_os("DOWNLOADER_UI_SNAPSHOT");
-    assert!(
-        snapshot_path.is_some() || std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
-        "set DOWNLOADER_UI_SNAPSHOT for an explicit local native screenshot"
-    );
-    let scene = std::env::var("DOWNLOADER_UI_FIXTURE").unwrap();
-    assert!(matches!(
-        scene.as_str(),
-        "details"
-            | "settings"
-            | "details-scrolled"
-            | "settings-scrolled"
-            | "settings-browser"
-            | "settings-downloads"
-            | "settings-general"
-            | "empty"
-    ));
-    select_renderer();
-    let ui = AppWindow::new().unwrap();
-    apply_lang("zh_TW");
-    set_languages_model(&ui);
-    ui.set_tray_available(true);
-    ui.set_has_selection(scene != "empty");
-    ui.set_d_name("自製測試資料 fixture with spaces.txt".into());
-    ui.set_d_path("C:\\fixture\\自製測試資料 fixture with spaces.txt".into());
-    ui.set_d_url("http://127.0.0.1/fixture.txt".into());
-    ui.set_d_size("256 KiB".into());
-    ui.set_d_conns("4".into());
-    ui.set_d_resume("Yes".into());
-    ui.set_d_verify(1);
-    ui.set_d_algo("SHA-256".into());
-    ui.set_d_expected("0123456789abcdef".repeat(4).into());
-    ui.set_d_actual("0123456789abcdef".repeat(4).into());
-    ui.set_d_limit("0".into());
-    ui.set_total_speed("0 B/s".into());
-    ui.set_status_line(if scene == "empty" {
-        "0 個下載，0 個進行中（自製測試資料）".into()
-    } else {
-        "1 個下載，0 個進行中（自製測試資料）".into()
-    });
-    let rows = if scene == "empty" {
-        vec![]
-    } else {
-        vec![Row {
-            name: "自製測試資料 fixture with spaces.txt".into(),
-            size: "256 KiB".into(),
-            progress: 1.0,
-            progress_text: "100%".into(),
-            status: 4,
-            selected: true,
-            verify: 1,
-            ..Default::default()
-        }]
-    };
-    ui.set_counts(ModelRc::new(VecModel::from(vec![rows.len() as i32; 10])));
-    ui.set_rows(ModelRc::new(VecModel::from(rows)));
-    ui.set_set_open(scene.starts_with("settings"));
-    ui.set_s_tab(match scene.as_str() {
-        "settings-browser" => 2,
-        "settings-downloads" | "settings-scrolled" => 1,
-        _ => 0,
-    });
-    ui.set_s_folder("C:\\fixture\\下載資料夾".into());
-    ui.set_browser_status(ui.global::<Tr>().invoke_browser_host_ready());
-    ui.set_browser_folder("C:\\fixture\\Downloader\\extension".into());
-    ui.set_browser_message(ui.global::<Tr>().invoke_browser_path_copied());
-    ui.window().set_size(slint::LogicalSize::new(760.0, 480.0));
-    ui.show().unwrap();
-    schedule_initial_placement(&ui);
-    if scene.ends_with("-scrolled") {
-        let weak = ui.as_weak();
-        let position = if scene.starts_with("settings") {
-            slint::LogicalPosition::new(673.0, 240.0)
-        } else {
-            slint::LogicalPosition::new(753.0, 358.0)
-        };
-        slint::Timer::single_shot(Duration::from_millis(500), move || {
-            if let Some(ui) = weak.upgrade() {
-                // Internal widget event, not OS/native mouse automation.
-                ui.window()
-                    .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-                        position,
-                        delta_x: 0.0,
-                        delta_y: -2000.0,
-                    });
-            }
-        });
-    }
-    if let Some(path) = snapshot_path {
-        let weak = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_millis(800), move || {
-            use std::io::Write;
-            let ui = weak.upgrade().expect("fixture window is alive");
-            let snapshot = ui.window().take_snapshot().expect("native window snapshot");
-            let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
-            write!(
-                file,
-                "P6\n{} {}\n255\n",
-                snapshot.width(),
-                snapshot.height()
-            )
-            .unwrap();
-            for pixel in snapshot.as_slice() {
-                file.write_all(&[pixel.r, pixel.g, pixel.b]).unwrap();
-            }
-            file.flush().unwrap();
-            let _ = slint::quit_event_loop();
-        });
-    }
-    // Bound the fixture lifetime even if the screenshot helper fails.
-    slint::Timer::single_shot(Duration::from_secs(30), || {
-        let _ = slint::quit_event_loop();
-    });
-    slint::run_event_loop_until_quit().unwrap();
+    fixture::render();
 }
 
 #[test]
@@ -467,17 +356,7 @@ fn exit_protects_queued_downloading_and_verifying() {
 fn compact_rows_are_current_as_soon_as_it_opens() {
     i_slint_backend_testing::init_no_event_loop();
     let state = tempfile::tempdir().unwrap();
-    let app = Rc::new(RefCell::new(App {
-        mgr: Some(Manager::new(state.path())),
-        filter: 0,
-        selected: None,
-        visible: vec![],
-        search: String::new(),
-        detail_for: None,
-        last_clip: String::new(),
-        clipboard: None,
-        models: Models::new(),
-    }));
+    let app = Rc::new(RefCell::new(App::new(Manager::new(state.path()))));
     let ui = AppWindow::new().unwrap();
     let compact = CompactWindow::new().unwrap();
     app.borrow().models.bind(&ui, &compact);
@@ -515,17 +394,7 @@ fn repeated_window_switches_keep_download_and_exit_confirmation_state() {
     let server = mgr
         .runtime()
         .block_on(fixture_server::start(bytes.clone(), true, 128 * 1024));
-    let app = Rc::new(RefCell::new(App {
-        mgr: Some(mgr),
-        filter: 0,
-        selected: None,
-        visible: vec![],
-        search: String::new(),
-        detail_for: None,
-        last_clip: String::new(),
-        clipboard: None,
-        models: Models::new(),
-    }));
+    let app = Rc::new(RefCell::new(App::new(mgr)));
     // Gate HTTP responses so confirmation cannot race a fast download.
     // Declared after App so a failed assertion releases the gate before Runtime drops.
     let gate = server.data.lock().unwrap();

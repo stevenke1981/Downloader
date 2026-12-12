@@ -17,6 +17,13 @@ pub struct Controller {
     timer: slint::Timer,
 }
 
+impl Controller {
+    /// Shows the log of the selected download, also while the other windows are hidden.
+    pub fn log_window(&self) -> slint::Weak<LogWindow> {
+        self.logs.as_weak()
+    }
+}
+
 impl Drop for Controller {
     fn drop(&mut self) {
         self.timer.stop();

@@ -42,6 +42,12 @@ export global Tr {
     pure public function program-revealed() -> string { return @tr("This file type is shown in its folder instead of being opened."); }
     pure public function links-added(count: int) -> string { return @tr("Added {} downloads.", count); }
 
+    pure public function queue-exported(path: string) -> string { return @tr("Unfinished downloads exported to {}", path); }
+    pure public function queue-export-failed() -> string { return @tr("Could not export the download list:"); }
+    pure public function queue-imported(added: int, skipped: int) -> string { return @tr("Downloads imported: {} added (paused), {} skipped.", added, skipped); }
+    pure public function queue-first-skipped(reason: string) -> string { return @tr("First skipped: {}", reason); }
+    pure public function queue-import-failed() -> string { return @tr("Could not import the download list:"); }
+
     pure public function browser-unchecked() -> string { return @tr("Not checked yet."); }
     pure public function browser-host-ready() -> string { return @tr("Native host is ready. Finish installing the extension in your browser profile."); }
     pure public function browser-host-missing() -> string { return @tr("Native host needs registration or repair."); }
