@@ -517,13 +517,7 @@ async fn fetch(
             super::sites::request_error(e)
         ))
     })? {
-        let wait = ctx
-            .local
-            .reserve(chunk.len() as u64)
-            .max(ctx.global.reserve(chunk.len() as u64));
-        if !wait.is_zero() {
-            tokio::time::sleep(wait).await;
-        }
+        ctx.pace(chunk.len() as u64).await;
         if head.len() < 4 {
             head.extend_from_slice(&chunk[..chunk.len().min(4 - head.len())]);
         }

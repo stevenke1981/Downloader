@@ -51,6 +51,7 @@ fn empty_registry_lists_builtins_only() {
         ids,
         [
             ("media", true),
+            ("github", true),
             ("ftp", true),
             ("torrent", true),
             ("metalink", true)

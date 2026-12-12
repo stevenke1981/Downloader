@@ -8,9 +8,16 @@ Download protocols run in-process in Rust. Downloading does not require aria2, F
 |---|---|
 | `core/src/engine.rs` | HTTP(S) download lifecycle and verification |
 | `core/src/engine/http.rs` | HTTP probing, origin checks and range validation |
+| `core/src/engine/prepare.rs` | File name, resume decision and segment plan before a transfer |
+| `core/src/engine/part.rs` | Disk-space check, opening and preallocating the `.part` file |
+| `core/src/engine/publish.rs` | Completeness checks and the rename to the final name |
 | `core/src/engine/segments.rs` | Segment planning and work allocation |
 | `core/src/engine/worker.rs` | Concurrent segment transfers and retry handling |
 | `core/src/manager.rs` | Download manager API and shared state |
+| `core/src/manager/add.rs` | Validating and queueing new downloads |
+| `core/src/manager/control.rs` | Start, pause, remove and edit |
+| `core/src/manager/snapshots.rs` | Read-only views of the queue |
+| `core/src/manager/settings_api.rs` | Settings access |
 | `core/src/manager/models.rs` | Public download requests and snapshots |
 | `core/src/manager/scheduler.rs` | Queue dispatch and progress updates |
 | `core/src/manager/automation.rs` | Scheduled actions |

@@ -2,7 +2,25 @@
 
 ## Unreleased
 
+### Added
+- **GitHub links** ([docs/cli.md](docs/cli.md)): a repository, folder (`/tree/...`), release page or archive link downloads as a ZIP. Links to a renamed branch or repository follow GitHub's own redirect.
+- **Facebook Reels and videos** that are visible without signing in. Files are named after the title.
+- Sort the download list by clicking a column header; click again to reverse.
+- Export unfinished downloads to a file and import them (added paused) from the app.
+- Sizes accept a `T` unit and are exact for large whole numbers.
+
+### Changed
+- Downloads with several connections are faster on fast links: data is written to disk in parallel, and on NTFS the file is no longer filled with zeros first.
+- A changed speed limit applies at once, also to connections that are waiting.
+- The window does almost no work while nothing changes, even with 1,000 downloads, and the list no longer jumps back to the selection.
+- `dlx` reports a finished download at once instead of at its next 250 ms check.
+- Importing a large queue checks, saves and starts downloads once instead of per entry.
+
 ### Fixed
+- A resumed download whose saved progress did not match the `.part` file, or a retry after the server stopped supporting ranges, could publish a damaged file. Progress is now checked against the file, and the download restarts when it does not fit.
+- A download cancelled at the wrong moment no longer ends as an error.
+- File names from `Content-Disposition` follow RFC 6266 (quoted names with `;`, `filename*`), and long or reserved Windows names are handled in every case.
+- A Facebook cookie is sent only to the site the link belongs to.
 - YouTube and X downloads show the title in the download list as soon as it is known, instead of the link's last path segment (for example `1` for `x.com/…/video/1`) until the file was published. The category (Video, Music) is set at the same time. A name you give is kept.
 
 ## 0.9.0 — 2026-11-27

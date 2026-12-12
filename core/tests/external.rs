@@ -97,7 +97,11 @@ fn protocols_are_embedded_and_never_spawn_external_engines() {
         include_str!("../src/protocols/media/parse/discovery.rs"),
         include_str!("../src/protocols/media/mp4mux.rs"),
         include_str!("../src/protocols/media/site.rs"),
+        include_str!("../src/protocols/media/site/fb.rs"),
+        include_str!("../src/protocols/github.rs"),
+        include_str!("../src/protocols/github/page.rs"),
         include_str!("../src/protocols/sites/mod.rs"),
+        include_str!("../src/protocols/sites/facebook.rs"),
         include_str!("../src/protocols/sites/youtube.rs"),
         include_str!("../src/protocols/sites/x.rs"),
     ] {
