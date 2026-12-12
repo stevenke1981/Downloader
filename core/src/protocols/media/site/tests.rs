@@ -226,6 +226,8 @@ async fn start_task(server: &Server, task: Task) -> Run {
     let sites = Sites {
         youtube: server.base.clone(),
         x: server.base.clone(),
+        facebook: server.base.clone(),
+        fb_watch: server.base.clone(),
         chunk: 64,
     };
     let result = download_with(task.clone(), ctx, stage.path(), &sites).await;

@@ -33,6 +33,10 @@ Download protocols run in-process in Rust. Downloading does not require aria2, F
 | `core/src/protocols/media/site.rs` | Site downloads: ranged googlevideo transfer, mux or MP3 conversion, title naming |
 | `core/src/protocols/sites/youtube.rs` | YouTube item URLs and InnerTube player resolution (direct H.264/AAC streams only) |
 | `core/src/protocols/sites/x.rs` | X / Twitter post URLs and syndication resolution (mp4, else HLS) |
+| `core/src/protocols/sites/x/tests.rs` | X resolver regressions |
+| `core/src/protocols/sites/facebook.rs` | Facebook Reel and video URLs, embedded progressive MP4 and title extraction from the page |
+| `core/src/protocols/media/site/fb.rs` | Facebook page request (cookie to Facebook hosts only) and hand-off to the HTTP transfer |
+| `core/src/protocols/github.rs`, `core/src/protocols/github/page.rs` | GitHub source ZIP module: page URL recognition, ref resolution through the public API, archive streaming |
 | `core/src/protocols/media/parse.rs` | Shared media URL validation and parsing facade |
 | `core/src/protocols/media/parse/playlist.rs` | HLS playlist parsing |
 | `core/src/protocols/media/parse/discovery.rs` | Webpage media discovery |

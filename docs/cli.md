@@ -46,6 +46,12 @@ Downloads resume from the partial state kept in the output folder. Progress and 
 | `--proxy URL`, `--retries N`, `-q` | As named |
 | `--json` | NDJSON events on stdout (below) |
 
+### GitHub source ZIPs and Facebook videos
+
+A GitHub repository page (`github.com/OWNER/REPO`, optional `/` or `.git`), a branch, tag or commit page (`/tree/REF`, with literal or percent-encoded slashes, `refs/heads/...`, `refs/tags/...`) or a release tag page (`/releases/tag/TAG`) downloads that source tree as a ZIP named `REPO.zip` or `REPO-REF.zip`; without `--video`. A `/tree/a/b/c` link is resolved with GitHub's public REST API (`git/ref`, longest existing branch or tag first), so unauthenticated use is subject to GitHub's rate limit (error `github: rate limit exceeded`). Issues, pull requests, `/blob`, `/raw`, `/releases`, `/releases/download/...`, `/archive/...`, user and organisation pages and other hosts are not taken. Your cookie is sent to `github.com` only, never to `codeload.github.com` or the API. The ZIP has no length or ranges, so a cancelled or failed transfer starts again from the beginning.
+
+Facebook Reels and videos (`/reel/ID`, `/share/r/ID`, `/watch?v=ID`, `/USER/videos/ID` on `facebook.com`, `www.`, `m.`, `mbasic.`, `web.`, and `fb.watch` links) are read from the public page: the HD progressive MP4 in the page's JSON, else SD, over https from Facebook's CDN (`fbcdn.net`) only. The file is named after the page title, or `facebook_reel_ID`. A private or login-only item fails with `facebook: unauthorized: ...` (exit 4); a cookie supplied for facebook.com (by the browser extension; `dlx` has no cookie flag) is used for the page request only. No signature JavaScript is run and DRM streams are not supported. Facebook errors start with `facebook: `.
+
 ### YouTube and X
 
 Single YouTube videos (`youtube.com/watch?v=`, `youtu.be/`, `/shorts/`, `/embed/`, `/live/`) and X posts (`x.com/USER/status/ID`, `twitter.com/...`) are recognised without `--video`. Channels, playlists and profiles are not. The file is named after the video title or the first line of the post; `--out` still wins.

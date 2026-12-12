@@ -38,11 +38,14 @@ fn scheme(source: &str) -> Option<String> {
         .map(|u| u.scheme().to_string())
 }
 
-/// A single YouTube video or X post URL, which the built-in site resolvers take.
+/// A single YouTube video, X post or Facebook video URL, which the built-in site resolvers take.
 fn site_item(source: &str) -> bool {
-    use super::sites::{x, youtube};
-    reqwest::Url::parse(source)
-        .is_ok_and(|u| youtube::video_id(&u).is_some() || x::status_id(&u).is_some())
+    use super::sites::{facebook, x, youtube};
+    reqwest::Url::parse(source).is_ok_and(|u| {
+        youtube::video_id(&u).is_some()
+            || x::status_id(&u).is_some()
+            || facebook::target(&u).is_some()
+    })
 }
 
 /// Lowercase extension of a local descriptor or an HTTP(S) URL path.
@@ -59,6 +62,7 @@ fn extension(source: &str) -> Option<String> {
 }
 
 struct Media;
+struct Github;
 struct Ftp;
 struct Torrent;
 struct Metalink;
@@ -86,6 +90,21 @@ impl ProtocolModule for Media {
             name.set_extension(file.extension().unwrap_or_default());
             name.to_string_lossy().into_owned()
         })
+    }
+}
+
+impl ProtocolModule for Github {
+    fn id(&self) -> &'static str {
+        "github"
+    }
+    fn name(&self) -> &'static str {
+        "GitHub source ZIP"
+    }
+    fn matches(&self, source: &str, _kind: DownloadKind) -> bool {
+        super::github::matches(source)
+    }
+    fn download(&self, task: Arc<Mutex<Task>>, ctx: Ctx, stage: PathBuf) -> DownloadFuture {
+        Box::pin(async move { super::github::download(task, ctx, &stage).await })
     }
 }
 
@@ -142,9 +161,9 @@ impl ProtocolModule for Metalink {
     }
 }
 
-static BUILTIN: [&'static dyn ProtocolModule; 4] = [&Media, &Ftp, &Torrent, &Metalink];
+static BUILTIN: [&'static dyn ProtocolModule; 5] = [&Media, &Github, &Ftp, &Torrent, &Metalink];
 
-/// All built-in protocol modules in precedence order: website video mode, then scheme, then extension.
+/// All built-in protocol modules in precedence order: website video mode, then GitHub pages, then scheme, then extension.
 pub fn builtin() -> &'static [&'static dyn ProtocolModule] {
     &BUILTIN
 }
