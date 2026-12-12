@@ -77,6 +77,7 @@ fn protocols_are_embedded_and_never_spawn_external_engines() {
         include_str!("../src/engine/prepare.rs"),
         include_str!("../src/engine/publish.rs"),
         include_str!("../src/engine/segments.rs"),
+        include_str!("../src/engine/space.rs"),
         include_str!("../src/engine/worker.rs"),
         include_str!("../src/protocols/mod.rs"),
         include_str!("../src/protocols/registry.rs"),

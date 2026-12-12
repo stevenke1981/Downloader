@@ -9,6 +9,7 @@ mod part;
 mod prepare;
 mod publish;
 mod segments;
+mod space;
 mod worker;
 
 #[cfg(test)]
@@ -252,7 +253,8 @@ async fn run_source(
     };
 
     let (part, conns) = prepare::prepare(task, src, &p, wanted)?;
-    let file = part::open(task, &part, conns)?;
+    // Held until this function returns, or its future is dropped: other downloads count the space.
+    let (file, _space) = part::open(task, &part, conns)?;
 
     let sh = Arc::new(Shared {
         task: task.clone(),

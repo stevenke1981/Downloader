@@ -451,6 +451,21 @@ mod tests {
             "f.txt"
         );
         assert_eq!(n("attachment; filename*=UTF-8''%ff.txt"), None);
+        // Not in the extended notation at all: a plain name, but the last choice.
+        assert_eq!(n("attachment; filename*=report.pdf").unwrap(), "report.pdf");
+        assert_eq!(n("attachment; filename*=\"a b.pdf\"").unwrap(), "a b.pdf");
+        assert_eq!(n("attachment; filename*=../../x.pdf").unwrap(), "_.._x.pdf");
+        assert_eq!(
+            n("attachment; filename*=bad.pdf; filename=good.pdf").unwrap(),
+            "good.pdf"
+        );
+        assert_eq!(
+            n("attachment; filename*=bad.pdf; filename*=UTF-8''good.pdf").unwrap(),
+            "good.pdf"
+        );
+        // One quote or an unknown charset is a broken extended value, not a plain name.
+        assert_eq!(n("attachment; filename*=UTF-8'report.pdf"), None);
+        assert_eq!(n("attachment; filename*=koi8-r''report.pdf"), None);
         assert_eq!(n("attachment"), None);
         // Always sanitised.
         assert_eq!(n("attachment; filename=\"con.txt\"").unwrap(), "_con.txt");

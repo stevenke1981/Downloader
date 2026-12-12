@@ -94,7 +94,9 @@ fn ext_value(v: &str) -> Option<String> {
 }
 
 /// File name from a Content-Disposition value. `filename*` wins over `filename`; a `filename*`
-/// with an unknown charset or a broken encoding is skipped. The result is always sanitised.
+/// with an unknown charset or a broken encoding is skipped. Some servers put a plain name into
+/// `filename*`; without any quote it cannot be an extended value, so it is used as it is when there
+/// is nothing better. The result is always sanitised.
 pub fn name_from_disposition(v: &str) -> Option<String> {
     let params = params(v);
     let usable = |name: &str, decode: fn(&str) -> Option<String>| {
@@ -105,5 +107,7 @@ pub fn name_from_disposition(v: &str) -> Option<String> {
             .map(|n| sanitize(&n))
             .find(|n| !n.is_empty())
     };
-    usable("filename*", ext_value).or_else(|| usable("filename", |v| Some(v.to_string())))
+    usable("filename*", ext_value)
+        .or_else(|| usable("filename", |v| Some(v.to_string())))
+        .or_else(|| usable("filename*", |v| (!v.contains('\'')).then(|| v.to_string())))
 }
