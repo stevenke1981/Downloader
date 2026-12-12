@@ -1,7 +1,7 @@
 //! Main window, compact window and tray: which one is shown, and leaving the app.
 use crate::actions::show_notice;
 use crate::view::open_compact;
-use crate::{App, AppWindow, CompactWindow, Tr, tray::Tray, window_placement};
+use crate::{App, AppWindow, CompactWindow, Tr, tray::Tray};
 use dlcore::Status;
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
@@ -37,7 +37,7 @@ pub(super) fn schedule_initial_placement(_ui: &AppWindow) {
                 match ui.window().winit_window().await {
                     Ok(native) => {
                         drop(native);
-                        window_placement::fit_initial_window(ui.window());
+                        crate::window_placement::fit_initial_window(ui.window());
                     }
                     Err(error) => eprintln!("Cannot position initial window: {error}"),
                 }
