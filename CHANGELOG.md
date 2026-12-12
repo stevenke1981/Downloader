@@ -18,6 +18,7 @@
 
 ### Fixed
 - A resumed download whose saved progress did not match the `.part` file, or a retry after the server stopped supporting ranges, could publish a damaged file. Progress is now checked against the file, and the download restarts when it does not fit.
+- Magnet links no longer stall for up to two minutes when a peer drops the first metadata connection.
 - A download cancelled at the wrong moment no longer ends as an error.
 - File names from `Content-Disposition` follow RFC 6266 (quoted names with `;`, `filename*`), and long or reserved Windows names are handled in every case.
 - A Facebook cookie is sent only to the site the link belongs to.

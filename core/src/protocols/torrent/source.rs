@@ -134,11 +134,7 @@ impl TorrentSource {
                     if bytes.len().saturating_add(chunk.len()) > MAX_DESCRIPTOR {
                         return Err("torrent descriptor exceeds 8 MiB".into());
                     }
-                    let wait = ctx
-                        .global
-                        .reserve(chunk.len() as u64)
-                        .max(ctx.local.reserve(chunk.len() as u64));
-                    tokio::time::sleep(wait).await;
+                    ctx.pace(chunk.len() as u64).await;
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok(bytes)
