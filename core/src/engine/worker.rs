@@ -186,21 +186,25 @@ impl Shared {
                 }
                 *remaining -= n;
             }
-            let wait = self.ctx.local.reserve(n).max(self.ctx.global.reserve(n));
-            if !wait.is_zero() {
-                tokio::select! {
-                    _ = tokio::time::sleep(wait) => {},
-                    _ = self.ctx.cancel.cancelled() => return Err(FetchErr::Cancelled),
-                }
+            tokio::select! {
+                _ = self.ctx.pace(n) => {},
+                _ = self.ctx.cancel.cancelled() => return Err(FetchErr::Cancelled),
+            }
+            let (at, take) = {
+                let s = self.task.lock().unwrap().segments[idx];
+                (s.pos, n.min(s.remaining()) as usize)
+            };
+            if take > 0 {
+                // Written without the lock: a slow disk must not hold up the other connections
+                // and everyone who wants to show the progress. Only this connection moves `pos`,
+                // but another one may take over the tail of the segment meanwhile. It then
+                // writes the same bytes again, and `advance` leaves them to it.
+                write_at(&self.file, &chunk[..take], at)
+                    .map_err(|e| FetchErr::Local(write_error(&e)))?;
             }
             let mut t = self.task.lock().unwrap();
             let s = &mut t.segments[idx];
-            let take = n.min(s.remaining()) as usize;
-            if take > 0 {
-                write_at(&self.file, &chunk[..take], s.pos)
-                    .map_err(|e| FetchErr::Local(write_error(&e)))?;
-                s.pos += take as u64;
-            }
+            advance(s, at + take as u64);
             if s.done() || response_remaining == Some(0) {
                 return Ok(());
             }
@@ -256,4 +260,22 @@ impl Shared {
             }
         }
     }
+}
+
+/// Runs `conns` connections until no work is left. Returns why the first one gave up, if any did.
+pub(super) async fn transfer(sh: Arc<Shared>, conns: u32) -> Option<Fail> {
+    let mut set = tokio::task::JoinSet::new();
+    for _ in 0..conns {
+        set.spawn(sh.clone().worker());
+    }
+    // A local failure (disk, write) wins over a server failure: no mirror can fix it.
+    let mut last_err: Option<Fail> = None;
+    while let Some(r) = set.join_next().await {
+        if let Ok(Err(e)) = r
+            && !matches!(last_err, Some(Fail::Local(_)))
+        {
+            last_err = Some(e);
+        }
+    }
+    last_err
 }
