@@ -173,11 +173,7 @@ async fn transfer(task: Arc<Mutex<Task>>, ctx: &Ctx, stage: &Path) -> Result<(),
         if n == 0 {
             break;
         }
-        let delay = ctx
-            .global
-            .reserve(n as u64)
-            .max(ctx.local.reserve(n as u64));
-        tokio::time::sleep(delay).await;
+        ctx.pace(n as u64).await;
         if size.is_some_and(|size| offset.saturating_add(n as u64) > size) {
             return Err("FTP transfer exceeds advertised size".into());
         }

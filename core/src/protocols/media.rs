@@ -64,14 +64,7 @@ struct Transfer {
 
 impl Transfer {
     async fn limit(&self, bytes: usize) {
-        let wait = self
-            .ctx
-            .local
-            .reserve(bytes as u64)
-            .max(self.ctx.global.reserve(bytes as u64));
-        if !wait.is_zero() {
-            tokio::time::sleep(wait).await;
-        }
+        self.ctx.pace(bytes as u64).await;
     }
 
     fn progress(&self, bytes: u64) {
