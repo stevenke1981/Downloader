@@ -398,3 +398,36 @@ fn cookie_scope_follows_the_task_site() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_recommended_video_is_not_downloaded_in_place_of_the_linked_one() {
+    let base = Arc::new(Mutex::new(String::new()));
+    let (b, c) = (base.clone(), clip());
+    let server = serve(move |path| {
+        let base = b.lock().unwrap().clone();
+        match path {
+            "/reel/111" => {
+                let json = format!(
+                    r#"[{{"media":{{"id":"111","d":{{"browser_native_sd_url":"{base}sd.mp4"}}}}}},{{"media":{{"id":"222","d":{{"browser_native_hd_url":"{base}other-hd.mp4"}}}}}}]"#
+                )
+                .replace('/', "\\/");
+                page("", &format!("<script type=\"application/json\">{json}</script>"))
+            }
+            "/sd.mp4" => http("200 OK", &[], &c),
+            _ => http("404 Not Found", &[], b"wrong video"),
+        }
+    })
+    .await;
+    *base.lock().unwrap() = server.base.to_string();
+    let run = start(&server, "https://www.facebook.com/reel/111", None).await;
+    run.result.as_ref().unwrap();
+    assert_eq!(run.payload()[0].1, clip());
+    assert!(
+        server
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(p, _)| p != "/other-hd.mp4")
+    );
+}

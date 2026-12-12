@@ -45,7 +45,16 @@ impl Transfer {
         let page = facebook::parse_page(&html);
         let mut untrusted = false;
         let mut chosen = None;
-        for (quality, raw) in &page.media {
+        // Numeric id of the linked video: the link itself, else where it led, else the page.
+        let id = [
+            Some(target.id.clone()),
+            facebook::target(&fin).map(|t| t.id),
+            page.canonical_id.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|id| id.bytes().all(|b| b.is_ascii_digit()));
+        for (quality, raw) in facebook::candidates(&page, id.as_deref())? {
             match Url::parse(raw) {
                 Ok(url) if facebook::is_cdn(&url, Some(&sites.facebook)) => {
                     chosen = Some((*quality, url));

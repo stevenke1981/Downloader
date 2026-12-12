@@ -47,6 +47,14 @@ pub(crate) fn handles(source: &str, kind: DownloadKind) -> bool {
     registry::find(source, kind).is_some()
 }
 
+/// Whether `task.file_name` names a file this task really published. An external
+/// protocol sets the name early (for display) before it is conflict-resolved, so until
+/// the task is completed the name may belong to an older, unrelated file: nothing may
+/// delete or open `dir/file_name` then. Native HTTP tasks resolve their name up front.
+pub(crate) fn owns_output(task: &Task) -> bool {
+    task.status == Status::Completed || !handles(&task.url, task.kind)
+}
+
 /// Stable across pause/restart. Legacy prefix keeps existing task cleanup compatible.
 pub fn staging_path(task: &Task) -> PathBuf {
     let hash = task
@@ -213,6 +221,9 @@ pub(crate) async fn run(task: Arc<Mutex<Task>>, ctx: Ctx) -> Result<Outcome, Str
     let _ = std::fs::remove_dir_all(&stage);
     let mut task = task.lock().unwrap();
     task.file_name = name;
+    // Published: from here on the name is the task's own (see `owns_output`), even if a
+    // removal races with the worker's final status update.
+    task.status = Status::Completed;
     task.category = crate::category::Category::from_name(&task.file_name);
     task.total = Some(total);
     task.segments = vec![Seg {

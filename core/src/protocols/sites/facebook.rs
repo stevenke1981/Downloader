@@ -43,7 +43,11 @@ pub(crate) enum Quality {
 pub(crate) struct Page {
     /// Embedded progressive URLs, HD first, unfiltered.
     pub media: Vec<(Quality, String)>,
+    /// Per `media` entry: the video ids found in the JSON object that holds it.
+    pub owners: Vec<Vec<String>>,
     pub title: Option<String>,
+    /// Numeric video id of the page's canonical (`og:url`) link.
+    pub canonical_id: Option<String>,
 }
 
 fn is_digits(s: &str) -> bool {
@@ -158,12 +162,13 @@ const KEYS: [(&str, Quality); 6] = [
 
 /// Read the embedded progressive URLs and the page title from the HTML.
 pub(crate) fn parse_page(html: &str) -> Page {
-    let mut media = Vec::new();
-    for (key, quality) in KEYS {
+    let mut found: Vec<(usize, Quality, String, usize)> = Vec::new();
+    for (rank, (key, quality)) in KEYS.into_iter().enumerate() {
         let needle = format!("\"{key}\"");
         let mut from = 0;
-        while let Some(found) = html[from..].find(&needle) {
-            let after = from + found + needle.len();
+        while let Some(at) = html[from..].find(&needle) {
+            let start = from + at;
+            let after = start + needle.len();
             from = after;
             let rest = html[after..].trim_start();
             let Some(rest) = rest.strip_prefix(':') else {
@@ -176,16 +181,174 @@ pub(crate) fn parse_page(html: &str) -> Page {
             let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<String>();
             if let Some(Ok(value)) = stream.next()
                 && !value.is_empty()
-                && !media.iter().any(|(_, v)| *v == value)
             {
-                media.push((quality, value));
+                found.push((start, quality, value, rank));
             }
         }
     }
+    let positions: Vec<usize> = found.iter().map(|(p, ..)| *p).collect();
+    let mut owners_at = owners(html, &positions);
+    let mut media: Vec<(Quality, String)> = Vec::new();
+    let mut owners_of: Vec<Vec<String>> = Vec::new();
+    // Key preference (HD keys first), then page order.
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by_key(|i| (found[*i].3, found[*i].0));
+    for i in order {
+        let (_, quality, value, _) = &found[i];
+        let ids = std::mem::take(&mut owners_at[i]);
+        match media.iter().position(|(_, v)| v == value) {
+            Some(at) => owners_of[at].extend(ids),
+            None => {
+                media.push((*quality, value.clone()));
+                owners_of.push(ids);
+            }
+        }
+    }
+    let canonical_id = meta_content(html, "og:url")
+        .and_then(|u| Url::parse(&decode_entities(&u)).ok())
+        .and_then(|u| target(&u))
+        .map(|t| t.id)
+        .filter(|id| is_digits(id));
     Page {
         media,
+        owners: owners_of,
         title: title(html),
+        canonical_id,
     }
+}
+
+/// Largest JSON object searched for video ids.
+const OBJECT_LIMIT: usize = 1 << 20;
+const ID_KEYS: [&str; 4] = ["id", "video_id", "videoId", "videoID"];
+
+/// For each position (a key inside a `<script>` JSON blob), the video ids of the
+/// innermost enclosing JSON object that names any; empty when none does.
+fn owners(html: &str, positions: &[usize]) -> Vec<Vec<String>> {
+    let mut result = vec![Vec::new(); positions.len()];
+    let mut from = 0;
+    while let Some(open) = html[from..].find("<script") {
+        let Some(tag_end) = html[from + open..].find('>') else {
+            break;
+        };
+        let begin = from + open + tag_end + 1;
+        let end = html[begin..]
+            .find("</script>")
+            .map_or(html.len(), |e| begin + e);
+        from = end;
+        let inside: Vec<usize> = (0..positions.len())
+            .filter(|i| (begin..end).contains(&positions[*i]))
+            .collect();
+        if inside.is_empty() {
+            continue;
+        }
+        let block = &html[begin..end];
+        let relative: Vec<usize> = inside.iter().map(|i| positions[*i] - begin).collect();
+        for (slot, ids) in inside.into_iter().zip(enclosing_ids(block, &relative)) {
+            result[slot] = ids;
+        }
+    }
+    result
+}
+
+/// String-aware pass over a JSON blob: the ids of the innermost enclosing object that
+/// has any, for each of `targets` (byte offsets).
+fn enclosing_ids(block: &str, targets: &[usize]) -> Vec<Vec<String>> {
+    let bytes = block.as_bytes();
+    let mut order: Vec<usize> = (0..targets.len()).collect();
+    order.sort_by_key(|i| targets[*i]);
+    let mut stacks: Vec<Vec<usize>> = vec![Vec::new(); targets.len()];
+    let mut ends: std::collections::HashMap<usize, usize> = Default::default();
+    let (mut stack, mut next) = (Vec::<usize>::new(), 0);
+    let (mut in_string, mut escaped) = (false, false);
+    for (i, &b) in bytes.iter().enumerate() {
+        while next < order.len() && targets[order[next]] <= i {
+            stacks[order[next]] = stack.clone();
+            next += 1;
+        }
+        if in_string {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => stack.push(i),
+            b'}' => {
+                if let Some(start) = stack.pop() {
+                    ends.insert(start, i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    for i in order.iter().skip(next) {
+        stacks[*i] = stack.clone();
+    }
+    stacks
+        .into_iter()
+        .map(|stack| {
+            for start in stack.iter().rev().take(8) {
+                let end = ends.get(start).copied().unwrap_or(block.len());
+                if end - start > OBJECT_LIMIT {
+                    return Vec::new();
+                }
+                let ids = ids_in(&block[*start..end]);
+                if !ids.is_empty() {
+                    return ids;
+                }
+            }
+            Vec::new()
+        })
+        .collect()
+}
+
+/// Values of `"id":"N"`-style keys with all-digit values.
+fn ids_in(text: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for key in ID_KEYS {
+        let needle = format!("\"{key}\":\"");
+        let mut from = 0;
+        while let Some(at) = text[from..].find(&needle) {
+            let value = from + at + needle.len();
+            from = value;
+            let digits = text[value..].split('"').next().unwrap_or("");
+            if is_digits(digits) && !ids.iter().any(|i| i == digits) {
+                ids.push(digits.to_string());
+            }
+        }
+    }
+    ids
+}
+
+/// The media entries that belong to video `id` (`None`: not known). When ids are known
+/// and none of the page's entries is tied to it, the page has other videos and guessing
+/// would download the wrong one.
+pub(crate) fn candidates<'a>(
+    page: &'a Page,
+    id: Option<&str>,
+) -> Result<Vec<&'a (Quality, String)>, String> {
+    let all = page.media.iter().zip(&page.owners);
+    let bound: Vec<_> = match id {
+        Some(id) => all
+            .clone()
+            .filter(|(_, ids)| ids.iter().any(|i| i == id))
+            .map(|(m, _)| m)
+            .collect(),
+        None => Vec::new(),
+    };
+    if !bound.is_empty() {
+        return Ok(bound);
+    }
+    let known: Vec<&Vec<String>> = page.owners.iter().filter(|o| !o.is_empty()).collect();
+    // One video, or nothing to tell them apart by: as the page says.
+    if known.is_empty() || (id.is_none() && known.iter().all(|o| *o == known[0])) {
+        return Ok(page.media.iter().collect());
+    }
+    Err("facebook: cannot tell which video on the page is the linked one; refusing to guess".into())
 }
 
 /// `og:title`, else `<title>`, entity-decoded; generic Facebook titles are dropped.
