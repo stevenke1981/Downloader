@@ -360,14 +360,9 @@ async fn default_branch_is_fetched_without_the_api() {
 }
 
 #[tokio::test]
-async fn ambiguous_tree_links_resolve_the_longest_existing_ref() {
+async fn ambiguous_tree_links_resolve_the_shortest_existing_ref() {
     let web = serve(archives).await;
-    let api = serve(refs(&[
-        "refs/heads/feature/x",
-        "refs/heads/feat",
-        "refs/tags/feature",
-    ]))
-    .await;
+    let api = serve(refs(&["refs/heads/feature/x", "refs/heads/feat"])).await;
     for page in [
         "https://github.com/o/r/tree/feature/x/src/lib",
         "https://github.com/o/r/tree/feature%2Fx/src/lib",
@@ -381,17 +376,53 @@ async fn ambiguous_tree_links_resolve_the_longest_existing_ref() {
             "{page}"
         );
     }
-    // The first link probes longest-first: heads, then tags, for each candidate.
+    // The first link probes shortest-first: heads, then tags, for each candidate.
     assert_eq!(
-        api.paths()[..5],
+        api.paths()[..3],
         [
-            "/repos/o/r/git/ref/heads/feature/x/src/lib",
-            "/repos/o/r/git/ref/tags/feature/x/src/lib",
-            "/repos/o/r/git/ref/heads/feature/x/src",
-            "/repos/o/r/git/ref/tags/feature/x/src",
+            "/repos/o/r/git/ref/heads/feature",
+            "/repos/o/r/git/ref/tags/feature",
             "/repos/o/r/git/ref/heads/feature/x",
         ]
     );
+}
+
+#[tokio::test]
+async fn the_usual_link_costs_one_api_call() {
+    let web = serve(archives).await;
+    let api = serve(refs(&["refs/heads/main"])).await;
+    let (_stage, run) = run(&web, &api, "https://github.com/o/r/tree/main/a/b/c/d/e").await;
+    assert!(run.result.is_err(), "the fixture has no archive for main");
+    assert_eq!(api.paths(), ["/repos/o/r/git/ref/heads/main"]);
+}
+
+#[tokio::test]
+async fn head_and_abbreviated_commits_are_accepted() {
+    let web = serve(|r| {
+        let p = path_of(r);
+        if p == "/o/r/archive/HEAD.zip" || p == "/o/r/archive/abc1234.zip" {
+            Reply::Raw(response(
+                "200 OK",
+                &[("Content-Type", "application/zip")],
+                &zip(&p),
+            ))
+        } else {
+            not_found()
+        }
+    })
+    .await;
+    let api = serve(|_| not_found()).await;
+    let (s1, r1) = run(&web, &api, "https://github.com/o/r/tree/HEAD/src/lib").await;
+    r1.result.unwrap();
+    assert_eq!(payload(s1.path())[0].0, "r-HEAD.zip");
+    assert!(api.paths().is_empty());
+    // Not a branch or tag (the API says so), so it is a commit prefix plus a path.
+    let (s2, r2) = run(&web, &api, "https://github.com/o/r/tree/abc1234/src/lib").await;
+    r2.result.unwrap();
+    assert_eq!(payload(s2.path())[0].0, "r-abc1234.zip");
+    let (s3, r3) = run(&web, &api, "https://github.com/o/r/tree/abc1234").await;
+    r3.result.unwrap();
+    assert_eq!(payload(s3.path())[0].0, "r-abc1234.zip");
 }
 
 #[tokio::test]

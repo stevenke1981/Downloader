@@ -257,28 +257,40 @@ async fn resolve(
         Spec::Tree(namespace, parts) => {
             let whole = parts.join("/");
             let single = parts.len() == 1;
-            let sha = namespace.is_none()
-                && parts[0].len() == 40
-                && parts[0].bytes().all(|b| b.is_ascii_hexdigit());
-            if single || sha {
+            let hex = |s: &str| s.bytes().all(|b| b.is_ascii_hexdigit());
+            // A full commit id, or HEAD, is never a branch name to look up.
+            let sha = namespace.is_none() && parts[0].len() == 40 && hex(&parts[0]);
+            let head = namespace.is_none() && parts[0] == "HEAD";
+            if single || sha || head {
                 // Nothing to disambiguate: the archive endpoint resolves branch, tag or
                 // commit by itself.
                 let reference = match namespace {
                     Some(ns) => format!("{}{}", ns.prefix(), parts[0]),
                     None => parts[0].clone(),
                 };
-                let label = if sha { parts[0].clone() } else { whole };
+                let label = if sha || head { parts[0].clone() } else { whole };
                 return Ok(found(reference, Some(label)));
             }
-            longest_ref(ctx, endpoints, source, *namespace, parts)
-                .await?
-                .and_then(|(full, name)| found(full, Some(name)))
+            if let Some((full, name)) =
+                shortest_ref(ctx, endpoints, source, *namespace, parts).await?
+            {
+                return Ok(found(full, Some(name)));
+            }
+            // An abbreviated commit id followed by a path.
+            let abbreviated =
+                namespace.is_none() && (7..40).contains(&parts[0].len()) && hex(&parts[0]);
+            abbreviated.then(|| Archive {
+                reference: parts[0].clone(),
+                label: Some(parts[0].clone()),
+            })
         }
     })
 }
 
-/// The longest leading part list that is an existing branch or tag; the rest is a path.
-async fn longest_ref(
+/// The shortest leading part list that is an existing branch or tag; the rest is a path.
+/// Git cannot have both `main` and `main/a` as branches, so the usual link costs one
+/// call (two when the name is a tag) of the 60 anonymous API calls per hour.
+async fn shortest_ref(
     ctx: &Ctx,
     endpoints: &Endpoints,
     source: &Source,
@@ -290,7 +302,7 @@ async fn longest_ref(
         Some(Namespace::Tags) => &[Namespace::Tags],
         None => &[Namespace::Heads, Namespace::Tags],
     };
-    for count in (1..=parts.len()).rev() {
+    for count in 1..=parts.len() {
         let name = parts[..count].join("/");
         for space in spaces {
             let full = format!("{}{name}", space.prefix());

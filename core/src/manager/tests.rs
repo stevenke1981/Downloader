@@ -25,7 +25,9 @@ fn remove_waits_for_worker_publication_before_resolving_output() {
         worker_cancel.cancelled().await;
         std::fs::create_dir_all(worker_output.join("nested")).unwrap();
         std::fs::write(worker_output.join("nested/file.bin"), b"output").unwrap();
-        worker_task.lock().unwrap().file_name = "late-publication".into();
+        let mut task = worker_task.lock().unwrap();
+        task.file_name = "late-publication".into();
+        task.status = Status::Completed;
     });
     let staging = crate::protocols::staging_path(&task.lock().unwrap());
     std::fs::create_dir_all(&staging).unwrap();
@@ -51,6 +53,110 @@ fn remove_waits_for_worker_publication_before_resolving_output() {
         output.exists(),
         "empty pre-cancellation filename must not delete the root"
     );
+    manager.shutdown();
+}
+
+/// An external protocol names the task early, before conflict resolution. Removing the
+/// unfinished task with its file must not delete an older file of that name.
+#[test]
+fn remove_never_deletes_a_name_an_unfinished_external_task_only_proposed() {
+    let cases = [
+        ("https://github.com/o/r", "r.zip"),
+        ("https://youtu.be/dQw4w9WgXcQ", "Some title.mp4"),
+        (
+            "https://x.com/someone/status/1234567890123456789",
+            "Hello.mp4",
+        ),
+    ];
+    for (url, name) in cases {
+        for status in [
+            Status::Queued,
+            Status::Downloading,
+            Status::Paused,
+            Status::Error,
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            let output = state.path().join("downloads");
+            std::fs::create_dir_all(&output).unwrap();
+            std::fs::write(output.join(name), b"older download").unwrap();
+            std::fs::write(output.join(format!("{name}.part")), b"unrelated").unwrap();
+            let manager = Manager::new(state.path());
+            let task = Arc::new(Mutex::new(Task {
+                id: 1,
+                url: url.into(),
+                dir: output.clone(),
+                file_name: name.into(),
+                status,
+                error: (status == Status::Error).then(|| "file exists: r.zip".into()),
+                ..Default::default()
+            }));
+            let staging = crate::protocols::staging_path(&task.lock().unwrap());
+            std::fs::create_dir_all(&staging).unwrap();
+            let path = {
+                let t = task.lock().unwrap();
+                (t.file_name.clone(), t.dir.clone())
+            };
+            manager.inner.entries.lock().unwrap().push(Entry {
+                task: task.clone(),
+                limiter: Arc::new(RateLimiter::new(0)),
+                cancel: None,
+                handle: None,
+                speed: 0.0,
+                last_bytes: 0,
+            });
+            // The list must not point "open file" at the older file either.
+            assert_eq!(manager.snapshots()[0].path, path.1, "{url} {status:?}");
+            manager.remove(1, true);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while staging.exists() {
+                assert!(Instant::now() < deadline, "removal did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(
+                std::fs::read(output.join(name)).unwrap(),
+                b"older download",
+                "{url} {status:?}"
+            );
+            assert!(
+                output.join(format!("{name}.part")).exists(),
+                "{url} {status:?}"
+            );
+            manager.shutdown();
+        }
+    }
+}
+
+/// A task that published its output still deletes it with the task.
+#[test]
+fn remove_deletes_what_a_completed_external_task_published() {
+    let state = tempfile::tempdir().unwrap();
+    let output = state.path().join("downloads");
+    std::fs::create_dir_all(&output).unwrap();
+    std::fs::write(output.join("r.zip"), b"published").unwrap();
+    let manager = Manager::new(state.path());
+    let task = Arc::new(Mutex::new(Task {
+        id: 1,
+        url: "https://github.com/o/r".into(),
+        dir: output.clone(),
+        file_name: "r.zip".into(),
+        status: Status::Completed,
+        ..Default::default()
+    }));
+    manager.inner.entries.lock().unwrap().push(Entry {
+        task,
+        limiter: Arc::new(RateLimiter::new(0)),
+        cancel: None,
+        handle: None,
+        speed: 0.0,
+        last_bytes: 0,
+    });
+    assert_eq!(manager.snapshots()[0].path, output.join("r.zip"));
+    manager.remove(1, true);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while output.join("r.zip").exists() {
+        assert!(Instant::now() < deadline, "removal did not finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     manager.shutdown();
 }
 

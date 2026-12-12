@@ -186,3 +186,46 @@ fn leading_statistics_are_dropped_from_titles() {
         Some("Views · reactions | x")
     );
 }
+
+#[test]
+fn media_urls_are_tied_to_the_linked_video() {
+    let script =
+        |body: &str| format!("<html><script type=\"application/json\">{body}</script></html>");
+    let target = r#"{"media":{"__typename":"Video","id":"111","delivery":{"browser_native_sd_url":"https:\/\/v.fbcdn.net\/target-sd.mp4"}}}"#;
+    let other = r#"{"media":{"id":"222","delivery":{"browser_native_hd_url":"https:\/\/v.fbcdn.net\/other-hd.mp4","browser_native_sd_url":"https:\/\/v.fbcdn.net\/other-sd.mp4"}}}"#;
+    for html in [
+        script(&format!("[{target},{other}]")),
+        script(&format!("[{other},{target}]")),
+    ] {
+        let page = parse_page(&html);
+        let picked = candidates(&page, Some("111")).unwrap();
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].1, "https://v.fbcdn.net/target-sd.mp4");
+    }
+    // Several videos and none is the linked one: refuse instead of guessing.
+    let page = parse_page(&script(&format!("[{other}]")));
+    assert!(
+        candidates(&page, Some("111"))
+            .unwrap_err()
+            .contains("refusing to guess")
+    );
+    // One video and no id on the page may stay as it is.
+    let bare = parse_page(&script(
+        r#"{"a":{"browser_native_sd_url":"https:\/\/v.fbcdn.net\/s.mp4","browser_native_hd_url":"https:\/\/v.fbcdn.net\/h.mp4"}}"#,
+    ));
+    let picked = candidates(&bare, Some("111")).unwrap();
+    assert_eq!(picked[0].1, "https://v.fbcdn.net/h.mp4");
+    // Without a known id, entries of one object are one video; of different ones, not.
+    let page = parse_page(&script(&format!("[{target},{other}]")));
+    assert!(candidates(&page, None).is_err());
+    let page = parse_page(&script(target));
+    assert_eq!(candidates(&page, None).unwrap().len(), 1);
+}
+
+#[test]
+fn canonical_id_comes_from_og_url() {
+    let page = parse_page(
+        r#"<meta property="og:url" content="https://www.facebook.com/reel/10153231379946729/" />"#,
+    );
+    assert_eq!(page.canonical_id.as_deref(), Some("10153231379946729"));
+}

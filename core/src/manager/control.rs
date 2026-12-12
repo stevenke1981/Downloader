@@ -86,7 +86,7 @@ impl Manager {
                     .filter(|path| path != &root && path.starts_with(&root))
             };
             let external = crate::protocols::handles(&t.url, t.kind);
-            if !t.file_name.is_empty() {
+            if !t.file_name.is_empty() && crate::protocols::owns_output(&t) {
                 if let Some(path) = owned_path(t.part_path()) {
                     let _ = std::fs::remove_file(path);
                 }

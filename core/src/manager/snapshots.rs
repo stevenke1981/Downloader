@@ -24,7 +24,7 @@ fn snapshot_of((task, speed, running): (Arc<Mutex<Task>>, f64, bool)) -> Snapsho
         id: t.id,
         url: t.url.clone(),
         name: t.display_name(),
-        path: if t.file_name.is_empty() {
+        path: if t.file_name.is_empty() || !crate::protocols::owns_output(&t) {
             t.dir.clone()
         } else {
             t.final_path()

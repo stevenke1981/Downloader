@@ -59,7 +59,7 @@ fn empty_registry_lists_builtins_only() {
         .map(|(i, b)| (i.to_string(), b))
     );
     assert!(r.runnable.is_empty());
-    assert_eq!(Registry::empty().list().len(), 4);
+    assert_eq!(Registry::empty().list().len(), 5);
     assert!(modules_dir().ends_with("modules"));
 }
 
