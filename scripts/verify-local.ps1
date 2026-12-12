@@ -19,9 +19,9 @@ Push-Location $projectRoot
 try {
     Get-Command cargo, node -ErrorAction Stop | Out-Null
     Invoke-Check cargo @('fmt', '-p', 'downloader', '--check')
-    Invoke-Check cargo @('clippy', '--release', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+    Invoke-Check cargo @('clippy', '--profile', 'ci', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
     Invoke-Check cargo @('build', '--release', '--locked')
-    Invoke-Check cargo @('test', '--release', '--workspace', '--locked')
+    Invoke-Check cargo @('test', '--profile', 'ci', '--workspace', '--locked')
     Invoke-Check node @('--test', 'scripts/tests/extension-background.test.cjs')
     Invoke-Check node @('--check', 'extension/options.js')
     Invoke-Check node @('--check', 'extension/alt.js')

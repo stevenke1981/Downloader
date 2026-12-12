@@ -6,6 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A new push to a pull request cancels its previous run. Runs on main and manual
+# runs get a group of their own, so they are never cancelled or queued.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -27,14 +33,18 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev libwayland-dev libfontconfig1-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # release.yml's job is also called `build`. Without a separate key its
+          # cache, which has no lint or test artifacts, replaces this one.
+          key: ci
       - name: Format GUI
         run: cargo fmt -p downloader --check
       - name: Lint
-        run: cargo clippy --release --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --profile ci --workspace --all-targets --locked -- -D warnings
       - name: Build (release)
         run: cargo build --release --locked
       - name: Test
-        run: cargo test --release --locked
+        run: cargo test --profile ci --locked
       - name: dlx smoke test
         shell: bash
         run: |
@@ -43,6 +53,33 @@ jobs:
           $B --help >/dev/null
           target/release/dlxctl --version
           target/release/dlxctl --help >/dev/null
+      # The tests above use the `ci` profile, so check a segmented transfer with the shipped build.
+      - name: dlx transfer smoke test
+        shell: node {0}
+        run: |
+          const { createServer } = require('http'), { spawn } = require('child_process')
+          const fs = require('fs'), os = require('os'), path = require('path')
+          const body = require('crypto').randomBytes(20_000_000)
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dlx-smoke-'))
+          let partial = 0
+          const server = createServer((req, res) => {
+            if (req.url !== '/in.bin') return res.writeHead(404).end()
+            const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '')
+            const start = range ? +range[1] : 0
+            const end = range && range[2] ? Math.min(+range[2], body.length - 1) : body.length - 1
+            const headers = { 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 }
+            if (range) headers['Content-Range'] = `bytes ${start}-${end}/${body.length}`
+            if (start > 0) partial++
+            res.writeHead(range ? 206 : 200, headers).end(body.subarray(start, end + 1))
+          }).listen(0, '127.0.0.1', () => {
+            const url = `http://127.0.0.1:${server.address().port}/in.bin`
+            const dlx = path.resolve('target/release/dlx')
+            spawn(dlx, ['--quiet', '--dir', dir, url], { stdio: 'inherit' }).on('close', code => {
+              const same = code === 0 && fs.readFileSync(path.join(dir, 'in.bin')).equals(body)
+              console.log(`exit ${code}, identical ${same}, ranged requests ${partial}`)
+              process.exit(same && partial > 0 ? 0 : 1)
+            })
+          })
       - name: GUI screenshot (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -58,7 +95,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $build = cargo test --release --locked -p downloader --no-run --message-format=json
+          $build = cargo test --profile ci --locked -p downloader --no-run --message-format=json
           if ($LASTEXITCODE -ne 0) { throw 'Cannot locate GUI test executable' }
           $testExe = $build | ForEach-Object { $_ | ConvertFrom-Json } |
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.target.name -eq 'downloader' } |
