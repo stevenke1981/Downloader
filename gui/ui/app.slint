@@ -494,12 +494,16 @@ export component AppWindow inherits Window {
                             spacing: 8px;
                             if root.counts[0] == 0: Button { text: @tr("Add download"); primary: true; clicked => { root.add-clicked(); } }
                             if root.counts[0] == 0: Button { text: @tr("Connect browser"); clicked => { root.settings-clicked(); root.select-settings-tab(2); } }
-                            if root.counts[0] == 0: Button { text: @tr("Import download list…"); enabled: !root.queue-busy; clicked => { root.import-queue(); } }
                             if root.counts[0] > 0: Button {
                                 text: @tr("All downloads");
                                 // Returning to all downloads also clears any search, so the list is not left filtered.
                                 clicked => { root.search = ""; root.search-changed(""); root.filter-clicked(0); }
                             }
+                        }
+                        // A row of its own: three buttons do not fit side by side in every language and font.
+                        if root.counts[0] == 0: HorizontalLayout {
+                            alignment: center;
+                            Button { text: @tr("Import download list…"); enabled: !root.queue-busy; clicked => { root.import-queue(); } }
                         }
                         if root.counts[0] == 0: Text {
                             text: @tr("Tip: Ctrl+N adds a download, Ctrl+V pastes links, right-click a download for more actions.");

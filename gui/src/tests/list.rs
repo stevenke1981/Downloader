@@ -328,7 +328,7 @@ fn queue_files_are_reachable_with_and_without_downloads_in_every_language() {
             let e = e.unwrap_or_else(|| panic!("{lang}: missing {label}"));
             let (p, s) = (e.absolute_position(), e.size());
             assert!(
-                s.width > 0.0 && p.x >= 196.0 && p.x + s.width <= 760.5,
+                s.width > 0.0 && p.x >= 196.0 && p.x + s.width <= 760.5 && p.y + s.height <= 480.5,
                 "{lang}: {label} at {p:?} size {s:?}"
             );
             e
