@@ -1,5 +1,8 @@
 use std::path::{Path, PathBuf};
 
+mod disposition;
+pub use disposition::name_from_disposition;
+
 pub fn human_size(n: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = n as f64;
@@ -26,7 +29,8 @@ pub fn human_eta(secs: u64) -> String {
     }
 }
 
-/// Parse "500K", "2M", "1.5MB", "1048576" into bytes (binary units).
+/// Parse "500K", "2M", "1.5MB", "1TiB", "1048576" into bytes (binary units). `None` when it is
+/// not a number, is negative or does not fit in 64 bits.
 pub fn parse_size(s: &str) -> Option<u64> {
     let s = s.trim().to_ascii_uppercase();
     let s = s
@@ -36,14 +40,33 @@ pub fn parse_size(s: &str) -> Option<u64> {
     if s.is_empty() {
         return Some(0);
     }
-    let (num, mul) = match s.chars().last()? {
-        'K' => (&s[..s.len() - 1], 1024.0),
-        'M' => (&s[..s.len() - 1], 1024.0 * 1024.0),
-        'G' => (&s[..s.len() - 1], 1024.0 * 1024.0 * 1024.0),
-        _ => (s, 1.0),
+    let (num, shift) = match s.chars().last()? {
+        'K' => (&s[..s.len() - 1], 10),
+        'M' => (&s[..s.len() - 1], 20),
+        'G' => (&s[..s.len() - 1], 30),
+        'T' => (&s[..s.len() - 1], 40),
+        _ => (s, 0),
     };
-    let v: f64 = num.trim().parse().ok()?;
-    (v.is_finite() && v >= 0.0).then_some((v * mul) as u64)
+    let num = num.trim();
+    // Plain digits with an optional fraction are exact; a 64-bit count must not go through f64.
+    let plain = num.strip_prefix('+').unwrap_or(num);
+    let (whole, frac) = plain.split_once('.').unwrap_or((plain, ""));
+    if !whole.is_empty()
+        && whole.bytes().all(|b| b.is_ascii_digit())
+        && frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        let bytes = whole.parse::<u128>().ok()?.checked_mul(1 << shift)?;
+        let part = if frac.is_empty() {
+            0
+        } else {
+            (format!("0.{frac}").parse::<f64>().ok()? * (1u64 << shift) as f64) as u128
+        };
+        return u64::try_from(bytes.checked_add(part)?).ok();
+    }
+    let v: f64 = num.parse().ok()?;
+    let bytes = v * (1u64 << shift) as f64;
+    // 2^64 as f64: anything at or above it (or not a finite, non-negative number) is rejected.
+    (v.is_finite() && v >= 0.0 && bytes < 18_446_744_073_709_551_616.0).then_some(bytes as u64)
 }
 
 /// File name from a URL path (percent-decoded), or "download".
@@ -68,39 +91,28 @@ pub fn name_from_url(url: &str) -> String {
     }
 }
 
-/// Parse `filename*=UTF-8''...` or `filename="..."` from Content-Disposition.
-pub fn name_from_disposition(v: &str) -> Option<String> {
-    for part in v.split(';') {
-        let p = part.trim();
-        if let Some(rest) = p.strip_prefix("filename*=") {
-            let enc = rest.splitn(3, '\'').nth(2).unwrap_or(rest);
-            let n = percent_encoding::percent_decode_str(enc.trim_matches('"'))
-                .decode_utf8_lossy()
-                .to_string();
-            let n = sanitize(&n);
-            if !n.is_empty() {
-                return Some(n);
-            }
-        }
-    }
-    for part in v.split(';') {
-        if let Some(rest) = part.trim().strip_prefix("filename=") {
-            let n = sanitize(rest.trim_matches('"'));
-            if !n.is_empty() {
-                return Some(n);
-            }
-        }
-    }
-    None
-}
-
 /// Windows device names; they are unusable as file stems in any case and with any extension.
-const WIN_RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
+const WIN_RESERVED: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
 const MAX_NAME_BYTES: usize = 200;
 
+/// COM0-COM9 and LPT0-LPT9, also with the superscript digits Windows treats as digits.
+fn is_numbered_device(stem: &str) -> bool {
+    let mut chars = stem.chars();
+    let prefix: String = chars.by_ref().take(3).collect();
+    matches!(prefix.as_str(), "COM" | "LPT")
+        && matches!(
+            chars.next(),
+            Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')
+        )
+        && chars.next().is_none()
+}
+
+/// Dots and white space are not allowed at either end of a Windows name.
+fn is_edge(c: char) -> bool {
+    c == '.' || c.is_whitespace()
+}
+
+/// A single path component that is valid on Windows and unchanged when sanitised again.
 pub fn sanitize(name: &str) -> String {
     let n: String = name
         .chars()
@@ -112,14 +124,14 @@ pub fn sanitize(name: &str) -> String {
             }
         })
         .collect();
-    let mut n = n.trim().trim_matches('.').to_string();
+    let mut n = n.trim_matches(is_edge).to_string();
     let stem = n
         .split('.')
         .next()
         .unwrap_or("")
         .trim_end_matches(' ')
         .to_ascii_uppercase();
-    if WIN_RESERVED.contains(&stem.as_str()) {
+    if WIN_RESERVED.contains(&stem.as_str()) || is_numbered_device(&stem) {
         n.insert(0, '_');
     }
     truncate_name(&n, MAX_NAME_BYTES)
@@ -139,23 +151,31 @@ fn truncate_name(n: &str, max: usize) -> String {
     while !stem.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}{ext}", stem[..end].trim_end_matches([' ', '.']))
+    format!("{}{ext}", stem[..end].trim_end_matches(is_edge))
 }
 
-/// `dir/name`, or `dir/name (1).ext` ... if that (or its .part) already exists.
+/// `dir/name`, or `dir/name (1).ext` ... if that (or its .part) already exists. Candidates
+/// stay within the name length limit: a long stem is shortened to make room for the counter.
 pub fn unique_name(dir: &Path, name: &str) -> String {
     let taken = |n: &str| dir.join(n).exists() || dir.join(format!("{n}.part")).exists();
     if !taken(name) {
         return name.to_string();
     }
     let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-        _ => (name.to_string(), String::new()),
+        Some((s, e)) if !s.is_empty() && e.len() <= 16 => (s, format!(".{e}")),
+        _ => (name, String::new()),
     };
-    (1..)
-        .map(|i| format!("{stem} ({i}){ext}"))
-        .find(|n| !taken(n))
-        .unwrap()
+    let candidate = |i: u32| {
+        let suffix = format!(" ({i})");
+        let mut end = MAX_NAME_BYTES
+            .saturating_sub(suffix.len() + ext.len())
+            .min(stem.len());
+        while !stem.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}{suffix}{ext}", stem[..end].trim_end_matches(is_edge))
+    };
+    (1..).map(candidate).find(|n| !taken(n)).unwrap()
 }
 
 /// Free bytes available to the current user on the volume holding `dir` (or its nearest existing
@@ -385,6 +405,134 @@ mod tests {
             name_from_disposition("attachment; filename*=UTF-8''%E4%B8%AD.txt").unwrap(),
             "中.txt"
         );
+    }
+    #[test]
+    fn disposition_follows_rfc_6266() {
+        let n = |v: &str| name_from_disposition(v);
+        // ';' and '=' inside a quoted string do not split the parameter.
+        assert_eq!(
+            n(r#"attachment; filename="a;b=c.txt""#).unwrap(),
+            "a;b=c.txt"
+        );
+        assert_eq!(n(r#"attachment; FileName="r.pdf""#).unwrap(), "r.pdf");
+        assert_eq!(n("ATTACHMENT; FILENAME=r.pdf").unwrap(), "r.pdf");
+        // Quoted pairs: \" is a quote, \\ a backslash; both are then sanitised.
+        assert_eq!(n(r#"attachment; filename="a\"b.txt""#).unwrap(), "a_b.txt");
+        assert_eq!(n(r#"attachment; filename="a\\b.txt""#).unwrap(), "a_b.txt");
+        assert_eq!(n(r#"attachment; filename="a\b.txt""#).unwrap(), "ab.txt");
+        // filename* wins in either order, with a language tag, in either charset.
+        assert_eq!(
+            n("attachment; filename=\"x.txt\"; filename*=UTF-8'en'%E4%B8%AD.txt").unwrap(),
+            "中.txt"
+        );
+        assert_eq!(
+            n("attachment; filename*=utf-8''%E4%B8%AD.txt; filename=x.txt").unwrap(),
+            "中.txt"
+        );
+        assert_eq!(
+            n("attachment; filename*=ISO-8859-1''%E9t%E9.txt").unwrap(),
+            "été.txt"
+        );
+        // Unknown charset or broken encoding: fall back to filename, or None without one.
+        assert_eq!(
+            n("attachment; filename*=koi8-r''%C1.txt; filename=f.txt").unwrap(),
+            "f.txt"
+        );
+        assert_eq!(
+            n("attachment; filename*=UTF-8''%ff.txt; filename=f.txt").unwrap(),
+            "f.txt"
+        );
+        assert_eq!(
+            n("attachment; filename*=UTF-8''%4.txt; filename=f.txt").unwrap(),
+            "f.txt"
+        );
+        assert_eq!(
+            n("attachment; filename*=UTF-8'no-second-quote; filename=f.txt").unwrap(),
+            "f.txt"
+        );
+        assert_eq!(n("attachment; filename*=UTF-8''%ff.txt"), None);
+        assert_eq!(n("attachment"), None);
+        // Always sanitised.
+        assert_eq!(n("attachment; filename=\"con.txt\"").unwrap(), "_con.txt");
+        assert_eq!(
+            n("attachment; filename*=UTF-8''..%2F..%2Fx.txt").unwrap(),
+            "_.._x.txt"
+        );
+    }
+    #[test]
+    fn sizes_big_and_terabytes() {
+        assert_eq!(parse_size("1T"), Some(1 << 40));
+        assert_eq!(parse_size("1.5TB"), Some(3 << 39));
+        assert_eq!(parse_size("2TiB"), Some(2 << 40));
+        assert_eq!(parse_size("18446744073709551615"), Some(u64::MAX));
+        assert_eq!(parse_size("9007199254740993"), Some(9007199254740993));
+        assert_eq!(parse_size("9007199254740993B"), Some(9007199254740993));
+        assert_eq!(parse_size("18446744073709551616"), None);
+        assert_eq!(parse_size("16777216T"), None);
+        assert_eq!(parse_size("1e30"), None);
+        assert_eq!(parse_size("1e3"), Some(1000));
+        assert_eq!(parse_size("+5K"), Some(5 * 1024));
+        assert_eq!(parse_size(".5K"), Some(512));
+        assert_eq!(parse_size("5. M"), Some(5 << 20));
+        assert_eq!(parse_size("-0"), Some(0));
+        assert_eq!(parse_size("-1T"), None);
+        assert_eq!(parse_size("infT"), None);
+        assert_eq!(parse_size("T"), None);
+    }
+    #[test]
+    fn sanitize_is_a_valid_idempotent_windows_component() {
+        for (input, want) in [
+            ("a. .", "a"),
+            ("a . . ", "a"),
+            (" . a", "a"),
+            ("COM0", "_COM0"),
+            ("lpt0.txt", "_lpt0.txt"),
+            ("CONIN$", "_CONIN$"),
+            ("conout$.log", "_conout$.log"),
+            ("COM\u{b9}", "_COM\u{b9}"),
+            ("LPT\u{b2}.txt", "_LPT\u{b2}.txt"),
+            ("com\u{b3} .x", "_com\u{b3} .x"),
+            ("COM10", "COM10"),
+            ("CONIN", "CONIN"),
+            ("CON .txt.", "_CON .txt"),
+        ] {
+            assert_eq!(sanitize(input), want, "{input:?}");
+        }
+        let long = format!("{}\u{3000}.{}", "a".repeat(196), "txt");
+        for input in [
+            "a. .",
+            "x.\u{3000}",
+            &long,
+            &"a ".repeat(150),
+            "COM1. .",
+            "..CON",
+        ] {
+            let once = sanitize(input);
+            assert_eq!(sanitize(&once), once, "{input:?}");
+            assert!(!once.ends_with(['.', ' ']) && once.len() <= 200, "{once:?}");
+        }
+    }
+    #[test]
+    fn unique_name_stays_within_the_length_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{}.zip", "a".repeat(196));
+        assert_eq!(name.len(), 200);
+        std::fs::write(dir.path().join(&name), b"x").unwrap();
+        let next = unique_name(dir.path(), &name);
+        assert!(
+            next != name && next.len() <= 200 && next.ends_with(" (1).zip"),
+            "{next}"
+        );
+        std::fs::write(dir.path().join(&next), b"x").unwrap();
+        let again = unique_name(dir.path(), &name);
+        assert!(
+            again != next && again.len() <= 200 && again.ends_with(" (2).zip"),
+            "{again}"
+        );
+        let wide = format!("{}.bin", "中".repeat(66));
+        std::fs::write(dir.path().join(&wide), b"x").unwrap();
+        let w = unique_name(dir.path(), &wide);
+        assert!(w.len() <= 200 && w.ends_with(" (1).bin"), "{w}");
     }
     #[test]
     fn sizes() {

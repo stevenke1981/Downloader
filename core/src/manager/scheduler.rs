@@ -114,39 +114,47 @@ impl Inner {
             let registry = self.modules.lock().unwrap().clone();
             let rt = self.rt.clone();
             e.handle = Some(self.rt.spawn(async move {
+                let cancelled = ctx.cancel.clone();
                 // Resolver modules run first; the engine itself never knows about them.
                 let r = match registry.prepare(&task, &ctx.cancel).await {
                     Ok(()) => engine::run(task.clone(), ctx).await,
                     Err(_) if ctx.cancel.is_cancelled() => Ok(Outcome::Cancelled),
                     Err(e) => Err(e),
                 };
-                let event = HookEvent::for_result(&task.lock().unwrap(), &r);
+                let aborted = r.is_err()
+                    && cancelled.is_cancelled()
+                    && matches!(task.lock().unwrap().status, Status::Paused | Status::Queued);
+                let event = HookEvent::for_result(&task.lock().unwrap(), &r).filter(|_| !aborted);
                 if let Some(event) = event {
                     registry.notify(&rt, event);
                 }
-                {
-                    let mut t = task.lock().unwrap();
-                    match r {
-                        Ok(Outcome::Completed) => {
-                            t.status = Status::Completed;
-                            t.error = None;
-                            t.append_log("Download completed");
-                        }
-                        Ok(Outcome::Cancelled) => {
-                            if t.status == Status::Downloading {
-                                t.status = Status::Paused;
-                                t.append_log("Download paused");
-                            }
-                        }
-                        Err(err) => {
-                            t.status = Status::Error;
-                            t.error = Some(err);
-                            t.append_log("Download failed; see error status");
-                        }
-                    }
-                }
+                apply_result(&mut task.lock().unwrap(), r, cancelled.is_cancelled());
                 me.save();
             }));
+        }
+    }
+}
+
+/// Record how a run ended. A run that was paused or put back in the queue (cancelled) can still
+/// end in an error from the request it was aborting; that must not turn into `Status::Error`.
+pub(super) fn apply_result(t: &mut Task, r: Result<Outcome, String>, cancelled: bool) {
+    match r {
+        Ok(Outcome::Completed) => {
+            t.status = Status::Completed;
+            t.error = None;
+            t.append_log("Download completed");
+        }
+        Ok(Outcome::Cancelled) => {
+            if t.status == Status::Downloading {
+                t.status = Status::Paused;
+                t.append_log("Download paused");
+            }
+        }
+        Err(_) if cancelled && matches!(t.status, Status::Paused | Status::Queued) => {}
+        Err(err) => {
+            t.status = Status::Error;
+            t.error = Some(err);
+            t.append_log("Download failed; see error status");
         }
     }
 }

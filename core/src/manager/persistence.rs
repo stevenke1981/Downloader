@@ -7,13 +7,19 @@ impl Inner {
     pub(super) fn save_with(&self, f: impl Fn(&mut Task)) {
         // Held across snapshot + write so an older snapshot can't overwrite a newer one.
         let mut last = self.last_saved.lock().unwrap();
-        let tasks: Vec<Task> = self
+        // Only the Arc handles are collected under the entries lock; the tasks are cloned after it
+        // is released, so a large queue does not hold up dispatch, snapshots and adds.
+        let handles: Vec<_> = self
             .entries
             .lock()
             .unwrap()
             .iter()
-            .map(|e| {
-                let mut t = e.task.lock().unwrap().clone();
+            .map(|e| e.task.clone())
+            .collect();
+        let tasks: Vec<Task> = handles
+            .iter()
+            .map(|task| {
+                let mut t = task.lock().unwrap().clone();
                 f(&mut t);
                 t
             })

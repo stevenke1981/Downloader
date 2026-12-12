@@ -1,3 +1,4 @@
+use super::add::usable_cookie;
 use super::persistence::read_retrying;
 use super::*;
 use std::io::{Error, ErrorKind};
@@ -133,4 +134,28 @@ fn mirrors_must_be_http() {
     assert!(err.starts_with("invalid mirrors:"), "{err}");
     assert!(add(" https://mirror.invalid/file.bin ").is_ok());
     manager.shutdown();
+}
+
+#[test]
+fn error_after_cancel_keeps_a_paused_or_queued_task() {
+    use super::scheduler::apply_result;
+    for status in [Status::Paused, Status::Queued] {
+        let mut t = Task {
+            status,
+            ..Default::default()
+        };
+        apply_result(&mut t, Err("connection reset".into()), true);
+        assert_eq!(t.status, status);
+        assert!(t.error.is_none());
+    }
+    // Without a cancellation, or while still downloading, an error is a real failure.
+    for (status, cancelled) in [(Status::Downloading, true), (Status::Paused, false)] {
+        let mut t = Task {
+            status,
+            ..Default::default()
+        };
+        apply_result(&mut t, Err("connection reset".into()), cancelled);
+        assert_eq!(t.status, Status::Error);
+        assert_eq!(t.error.as_deref(), Some("connection reset"));
+    }
 }

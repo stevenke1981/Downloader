@@ -345,6 +345,37 @@ fn export_import_round_trip() {
 }
 
 #[test]
+fn a_large_import_keeps_its_report() {
+    let (_d, m) = new_manager();
+    m.try_add(paused("https://example.invalid/f7.bin")).unwrap();
+    let mut downloads: Vec<serde_json::Value> = (0..10_000)
+        .map(|i| serde_json::json!({"url": format!("https://example.invalid/f{i}.bin")}))
+        .collect();
+    // A repeat inside the file, an invalid entry and (f7) one that is already queued.
+    downloads[5] = serde_json::json!({"url": "https://example.invalid/f4.bin"});
+    downloads[6] = serde_json::json!({"url": "not a url"});
+    let file = serde_json::json!({"schema": 1, "downloads": downloads}).to_string();
+    let report = m.import_queue(&file, false).unwrap();
+    assert_eq!(report.added.len(), 9_997);
+    let skipped: Vec<_> = report
+        .skipped
+        .iter()
+        .map(|(u, e)| (u.as_str(), e))
+        .collect();
+    assert_eq!(skipped.len(), 3, "{skipped:?}");
+    assert_eq!(skipped[0].0, "https://example.invalid/f4.bin");
+    assert!(skipped[0].1.starts_with("duplicate: already queued as #"));
+    assert_eq!(skipped[1].0, "not a url");
+    assert!(!skipped[1].1.starts_with("duplicate:"));
+    assert_eq!(skipped[2].0, "https://example.invalid/f7.bin");
+    assert_eq!(skipped[2].1, "duplicate: already queued as #1");
+    assert!(report.added.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(m.snapshots().len(), 9_998);
+    assert!(m.snapshot(report.added[0]).is_some());
+    assert!(m.snapshot(u64::MAX).is_none());
+}
+
+#[test]
 fn module_approvals_only_change_through_approve_and_revoke() {
     let (d, m) = new_manager();
     let mdir = d.path().join("modules/demo");
