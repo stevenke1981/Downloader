@@ -454,7 +454,10 @@ impl HookEvent {
                 id: task.id,
                 url: task.url.clone(),
                 // Never point at a pre-existing file the task did not create.
-                path: if err.starts_with("file exists:") || task.file_name.is_empty() {
+                path: if err.starts_with("file exists:")
+                    || task.file_name.is_empty()
+                    || !crate::protocols::owns_output(task)
+                {
                     PathBuf::new()
                 } else {
                     task.final_path()

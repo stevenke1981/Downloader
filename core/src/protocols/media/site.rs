@@ -5,8 +5,8 @@
 //! and names the payload after the title. Built-in resolvers take these hosts before
 //! any external resolver module is consulted (see `protocols::handles`).
 use super::{Transfer, mp3, mp4mux};
-use crate::protocols::sites::{facebook, x};
 use crate::protocols::sites::youtube::{self, Choice, Stream};
+use crate::protocols::sites::{facebook, x};
 use crate::task::DownloadKind;
 use crate::util;
 use reqwest::Url;

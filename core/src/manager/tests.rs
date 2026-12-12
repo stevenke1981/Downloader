@@ -160,6 +160,50 @@ fn remove_deletes_what_a_completed_external_task_published() {
     manager.shutdown();
 }
 
+/// While the .part is there, the download was not published: a file that took the final name
+/// in the meantime is somebody else's.
+#[test]
+fn remove_keeps_a_file_that_took_the_name_of_an_unfinished_http_task() {
+    for part_exists in [true, false] {
+        let state = tempfile::tempdir().unwrap();
+        let output = state.path().join("downloads");
+        std::fs::create_dir_all(&output).unwrap();
+        let (file, part) = (output.join("a.bin"), output.join("a.bin.part"));
+        std::fs::write(&file, b"file").unwrap();
+        if part_exists {
+            std::fs::write(&part, b"partial").unwrap();
+        }
+        let manager = Manager::new(state.path());
+        let task = Arc::new(Mutex::new(Task {
+            id: 1,
+            url: "http://127.0.0.1:1/a.bin".into(),
+            dir: output.clone(),
+            file_name: "a.bin".into(),
+            status: Status::Error,
+            ..Default::default()
+        }));
+        manager.inner.entries.lock().unwrap().push(Entry {
+            task,
+            limiter: Arc::new(RateLimiter::new(0)),
+            cancel: None,
+            handle: None,
+            speed: 0.0,
+            last_bytes: 0,
+        });
+        manager.remove(1, true);
+        // Without a .part the task did publish the file (and it failed verification).
+        let gone = if part_exists { &part } else { &file };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while gone.exists() {
+            assert!(Instant::now() < deadline, "removal did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(file.exists(), part_exists);
+        manager.shutdown();
+    }
+}
+
 #[test]
 fn usable_cookie_rules() {
     assert!(usable_cookie("sid=abc; uid=42"));

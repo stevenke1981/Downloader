@@ -87,10 +87,17 @@ impl Manager {
             };
             let external = crate::protocols::handles(&t.url, t.kind);
             if !t.file_name.is_empty() && crate::protocols::owns_output(&t) {
-                if let Some(path) = owned_path(t.part_path()) {
+                // Publishing renames the .part, so while there is one, a file with the final name
+                // is somebody else's.
+                let part = owned_path(t.part_path());
+                let published = t.status == Status::Completed || part.is_none();
+                if let Some(path) = part {
                     let _ = std::fs::remove_file(path);
                 }
-                if delete_file && let Some(path) = owned_path(t.final_path()) {
+                if delete_file
+                    && published
+                    && let Some(path) = owned_path(t.final_path())
+                {
                     if external && path.is_dir() {
                         let _ = std::fs::remove_dir_all(path);
                     } else {
