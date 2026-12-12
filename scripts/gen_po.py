@@ -289,6 +289,19 @@ T = {
     "URL copied.": ["已複製網址。", "已复制网址。", "URL をコピーしました。", "URL을 복사했습니다.", "URL copiada.", "URL kopiert.", "URL copiée."],
     "Not installed": ["尚未安裝", "未安装", "未インストール", "설치되지 않음", "No instalado", "Nicht installiert", "Non installé"],
     "Available": ["可使用", "可使用", "利用可能", "사용 가능", "Disponible", "Verfügbar", "Disponible"],
+    # Sortable list, queue export and import.
+    "List": ["清單", "列表", "リスト", "목록", "Lista", "Liste", "Liste"],
+    "List menu": ["清單選單", "列表菜单", "リストメニュー", "목록 메뉴", "Menú de la lista", "Listenmenü", "Menu de la liste"],
+    "Sort by date added": ["依加入時間排序", "按添加时间排序", "追加日時で並べ替え", "추가한 날짜순으로 정렬", "Ordenar por fecha de adición", "Nach Hinzufügedatum sortieren", "Trier par date d'ajout"],
+    "Sorted ascending": ["已遞增排序", "已升序排列", "昇順で並べ替え済み", "오름차순으로 정렬됨", "Orden ascendente", "Aufsteigend sortiert", "Tri croissant"],
+    "Sorted descending": ["已遞減排序", "已降序排列", "降順で並べ替え済み", "내림차순으로 정렬됨", "Orden descendente", "Absteigend sortiert", "Tri décroissant"],
+    "Export unfinished downloads…": ["匯出未完成的下載…", "导出未完成的下载…", "未完了のダウンロードをエクスポート…", "완료되지 않은 다운로드 내보내기…", "Exportar descargas sin terminar…", "Unfertige Downloads exportieren…", "Exporter les téléchargements inachevés…"],
+    "Import download list…": ["匯入下載清單…", "导入下载列表…", "リストをインポート…", "목록 가져오기…", "Importar lista…", "Liste importieren…", "Importer une liste…"],
+    "Unfinished downloads exported to {}": ["已將未完成的下載匯出至 {}", "已将未完成的下载导出到 {}", "未完了のダウンロードをエクスポートしました: {}", "완료되지 않은 다운로드를 내보냈습니다: {}", "Descargas sin terminar exportadas a {}", "Unfertige Downloads exportiert nach {}", "Téléchargements inachevés exportés vers {}"],
+    "Could not export the download list:": ["無法匯出下載清單：", "无法导出下载列表：", "ダウンロードリストをエクスポートできませんでした:", "다운로드 목록을 내보낼 수 없습니다:", "No se pudo exportar la lista de descargas:", "Die Downloadliste konnte nicht exportiert werden:", "Impossible d'exporter la liste des téléchargements :"],
+    "Downloads imported: {} added (paused), {} skipped.": ["匯入完成：已加入 {} 筆（暫停中），略過 {} 筆。", "导入完成：已添加 {} 个（已暂停），跳过 {} 个。", "インポート完了: {} 件を追加（一時停止）、{} 件をスキップしました。", "가져오기 완료: {}개 추가됨(일시 중지), {}개 건너뜀.", "Importación terminada: {} añadidas (en pausa), {} omitidas.", "Import abgeschlossen: {} hinzugefügt (pausiert), {} übersprungen.", "Importation terminée : {} ajoutés (en pause), {} ignorés."],
+    "First skipped: {}": ["第一筆略過的項目：{}", "第一个跳过的项目：{}", "最初にスキップした項目: {}", "처음 건너뛴 항목: {}", "Primera omitida: {}", "Zuerst übersprungen: {}", "Premier ignoré : {}"],
+    "Could not import the download list:": ["無法匯入下載清單：", "无法导入下载列表：", "ダウンロードリストをインポートできませんでした:", "다운로드 목록을 가져올 수 없습니다:", "No se pudo importar la lista de descargas:", "Die Downloadliste konnte nicht importiert werden:", "Impossible d'importer la liste des téléchargements :"],
 }
 
 def slint_ids():

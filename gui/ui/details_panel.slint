@@ -1,0 +1,107 @@
+// Details of the selected download, below the list.
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { SegBar, Tr } from "tr.slint";
+
+export component DetailsPanel inherits Rectangle {
+    in property <bool> has-selection;
+    in property <bool> reveal-busy;
+    in property <string> d-name;
+    in property <string> d-url;
+    in property <string> d-path;
+    in property <string> d-size;
+    in property <string> d-resume;
+    in property <string> d-conns;
+    in property <string> d-error;
+    in property <bool> d-completed;
+    in property <[SegBar]> d-segs;
+    in property <int> d-verify: -1;
+    in property <float> d-verify-progress;
+    in property <string> d-algo;
+    in property <string> d-expected;
+    in property <string> d-actual;
+    in property <string> d-source;
+    in property <string> d-signature;
+    in-out property <string> d-limit;
+    in-out property <int> d-priority: 1;
+    callback preview();
+    callback copy-url();
+    callback open-folder();
+    callback detail-apply();
+    callback show-log();
+    // Share the column with the list (about 40%, at most 300px) via stretch;
+    // referring to root.height here makes a layout binding loop.
+    min-height: 0px;
+    preferred-height: 0px;
+    max-height: root.has-selection ? 300px : 0px;
+    vertical-stretch: root.has-selection ? 0.67 : 0;
+    visible: root.has-selection;
+    background: #fbfcfd;
+    ScrollView {
+    content-width: self.width;
+    horizontal-scrollbar-policy: always-off;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text { text: root.d-name; font-size: 15px; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
+            Button { text: @tr("Preview"); enabled: root.d-completed && !root.reveal-busy; clicked => { root.preview(); } }
+            Button { text: @tr("Copy URL"); clicked => { root.copy-url(); } }
+            Button { text: @tr("Open folder"); clicked => { root.open-folder(); } }
+        }
+        Text { text: root.d-url; color: #607080; font-size: 12px; overflow: elide; }
+        HorizontalLayout {
+            spacing: 18px;
+            Text { text: @tr("Saved to") + ": " + root.d-path; font-size: 12px; color: #444; overflow: elide; horizontal-stretch: 1; }
+            Text { text: root.d-size; font-size: 12px; color: #444; }
+        }
+        HorizontalLayout {
+            spacing: 18px;
+            Text { text: @tr("Connections") + ": " + root.d-conns; font-size: 12px; color: #444; }
+            Text { text: @tr("Resume support") + ": " + root.d-resume; font-size: 12px; color: #444; }
+            Text { text: root.d-error; font-size: 12px; color: #d32f2f; overflow: elide; horizontal-stretch: 1; }
+        }
+        if root.d-verify >= 0: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: Tr.verify(root.d-verify, root.d-verify-progress);
+                font-size: 12px;
+                font-weight: 600;
+                color: root.d-verify == 1 ? #2e7d32 : root.d-verify == 2 ? #d32f2f : #444;
+            }
+            Text { text: root.d-algo; font-size: 12px; color: #444; }
+            Text { text: root.d-source == "" ? "" : @tr("Source") + ": " + root.d-source; font-size: 12px; color: #607080; overflow: elide; horizontal-stretch: 1; }
+        }
+        if root.d-expected != "": Text { text: @tr("Expected") + ": " + root.d-expected; font-size: 11px; color: #444; overflow: elide; font-family: "monospace"; }
+        if root.d-actual != "": Text { text: @tr("Actual") + ":   " + root.d-actual; font-size: 11px; color: root.d-verify == 2 ? #d32f2f : #444; overflow: elide; font-family: "monospace"; }
+        if root.d-signature != "": Text { text: @tr("Signature available (not verified)") + ": " + root.d-signature; font-size: 11px; color: #607080; overflow: elide; }
+        Text { text: @tr("Segments"); font-size: 11px; color: #8a96a3; }
+        // per-segment progress map
+        Rectangle {
+            height: 18px;
+            background: #e6e9ee;
+            border-radius: 3px;
+            clip: true;
+            for s in root.d-segs: Rectangle {
+                x: parent.width * s.x;
+                width: max(1px, parent.width * s.w);
+                Rectangle { x: 0; width: parent.width * s.done; background: #42a5f5; }
+                Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: @tr("Speed limit (KB/s, 0 = unlimited)"); vertical-alignment: center; font-size: 12px; horizontal-stretch: 1; wrap: word-wrap; }
+            LineEdit { text <=> root.d-limit; width: 90px; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: @tr("Priority"); vertical-alignment: center; font-size: 12px; }
+            ComboBox { model: [@tr("Low"), @tr("Normal"), @tr("High")]; current-index <=> root.d-priority; width: 90px; }
+            Button { text: @tr("Apply"); clicked => { root.detail-apply(); } }
+            Button { text: @tr("Connection / status log"); clicked => { root.show-log(); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    }
+}

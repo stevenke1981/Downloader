@@ -7,6 +7,7 @@ use dlcore::{Manager, NewDownload, Snapshot, Status};
 use reveal::RevealError;
 use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -144,9 +145,10 @@ pub(super) fn completed_ids(snaps: &[Snapshot]) -> Vec<u64> {
 /// Removes the completed downloads the user can currently see (sidebar filter and
 /// search applied) from the list. Files stay on disk.
 pub(super) fn clear_completed(app: &mut App) -> usize {
+    let visible: HashSet<u64> = app.visible.iter().copied().collect();
     let ids: Vec<u64> = completed_ids(&app.mgr().snapshots())
         .into_iter()
-        .filter(|id| app.visible.contains(id))
+        .filter(|id| visible.contains(id))
         .collect();
     for id in &ids {
         app.mgr().remove(*id, false);

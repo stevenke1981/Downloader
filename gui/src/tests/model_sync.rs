@@ -4,7 +4,7 @@ use crate::actions::{
     relative_index,
 };
 use crate::view::matches_search;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[test]
 fn sync_model_matches_items_for_growth_change_and_shrink() {
@@ -76,17 +76,7 @@ fn search_filters_list_rows_but_not_sidebar_counts() {
             ..Default::default()
         });
     }
-    let app = Rc::new(RefCell::new(App {
-        mgr: Some(mgr),
-        filter: 0,
-        selected: None,
-        visible: vec![],
-        search: String::new(),
-        detail_for: None,
-        last_clip: String::new(),
-        clipboard: None,
-        models: Models::new(),
-    }));
+    let app = Rc::new(RefCell::new(App::new(mgr)));
     let ui = AppWindow::new().unwrap();
     let compact = CompactWindow::new().unwrap();
     app.borrow().models.bind(&ui, &compact);
@@ -284,15 +274,9 @@ fn clear_completed_removes_finished_rows_and_keeps_their_files() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let mut app = App {
-        mgr: Some(mgr),
-        filter: 0,
         selected: Some(done),
         visible: vec![done, waiting],
-        search: String::new(),
-        detail_for: None,
-        last_clip: String::new(),
-        clipboard: None,
-        models: Models::new(),
+        ..App::new(mgr)
     };
     app.visible = vec![waiting];
     assert_eq!(clear_completed(&mut app), 0, "hidden completed rows stay");

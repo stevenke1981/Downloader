@@ -219,6 +219,12 @@ msgstr "无法检查浏览器设置："
 msgid "Could not copy the extension path:"
 msgstr "无法复制扩展路径："
 
+msgid "Could not export the download list:"
+msgstr "无法导出下载列表："
+
+msgid "Could not import the download list:"
+msgstr "无法导入下载列表："
+
 msgid "Could not load the built-in preview:"
 msgstr "无法加载内置预览："
 
@@ -306,6 +312,9 @@ msgstr "下载"
 msgid "Downloads are still queued, running or verifying. Exit and pause them? You can resume them when Downloader opens again."
 msgstr "仍有排队、下载或校验中的项目。要退出并暂停它们吗？下次打开 Downloader 时可以继续。"
 
+msgid "Downloads imported: {} added (paused), {} skipped."
+msgstr "导入完成：已添加 {} 个（已暂停），跳过 {} 个。"
+
 msgid "Drop torrent / Metalink files here to add downloads."
 msgstr "将 torrent／Metalink 文件拖放到此处即可添加下载。"
 
@@ -336,6 +345,9 @@ msgstr "要退出 Downloader 吗？"
 msgid "Expected"
 msgstr "预期"
 
+msgid "Export unfinished downloads…"
+msgstr "导出未完成的下载…"
+
 msgid "Extension folder"
 msgstr "扩展文件夹"
 
@@ -353,6 +365,9 @@ msgstr "FTP 网址"
 
 msgid "FTP directory"
 msgstr "FTP 目录"
+
+msgid "First skipped: {}"
+msgstr "第一个跳过的项目：{}"
 
 msgid "General"
 msgstr "常规"
@@ -372,6 +387,9 @@ msgstr "高速上限"
 msgid "Images"
 msgstr "图片"
 
+msgid "Import download list…"
+msgstr "导入下载列表…"
+
 msgid "Import torrent / Metalink…"
 msgstr "导入 torrent／Metalink…"
 
@@ -387,8 +405,14 @@ msgstr "语言与使用偏好"
 msgid "Line {}: {}"
 msgstr "第 {} 行：{}"
 
+msgid "List"
+msgstr "列表"
+
 msgid "List FTP directory"
 msgstr "列出 FTP 目录"
+
+msgid "List menu"
+msgstr "列表菜单"
 
 msgid "Listen address"
 msgstr "监听地址"
@@ -675,8 +699,17 @@ msgstr "大小"
 msgid "Skip"
 msgstr "跳过"
 
+msgid "Sort by date added"
+msgstr "按添加时间排序"
+
 msgid "Sort into category sub-folders (Video, Music, …)"
 msgstr "按分类保存到子文件夹（视频、音乐…）"
+
+msgid "Sorted ascending"
+msgstr "已升序排列"
+
+msgid "Sorted descending"
+msgstr "已降序排列"
 
 msgid "Source"
 msgstr "来源"
@@ -767,6 +800,9 @@ msgstr "网址（每行一个，自动忽略重复项）"
 
 msgid "Unavailable"
 msgstr "不可用"
+
+msgid "Unfinished downloads exported to {}"
+msgstr "已将未完成的下载导出到 {}"
 
 msgid "Unknown"
 msgstr "未知"

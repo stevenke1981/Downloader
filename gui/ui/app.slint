@@ -1,11 +1,12 @@
 export { ToolsWindow, ToolTr, LogWindow, PreviewWindow } from "tools.slint";
-import { Button, ComboBox, LineEdit, TextEdit, CheckBox, SpinBox, ListView, ScrollView } from "std-widgets.slint";
-import { Palette, ToolButton, SideItem, HeaderCell, Bar, Dialog, Field } from "widgets.slint";
+import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Palette, ToolButton, SideItem, SortHeader, Bar, Dialog } from "widgets.slint";
 import { Row, SegBar, Tr } from "tr.slint";
 export { Row, SegBar, Tr }
 export { CompactWindow } from "compact.slint";
-
-
+import { AddDialog } from "add_dialog.slint";
+import { DetailsPanel } from "details_panel.slint";
+import { SettingsDialog } from "settings_dialog.slint";
 
 export component AppWindow inherits Window {
     title: "Downloader";
@@ -95,12 +96,7 @@ export component AppWindow inherits Window {
         if root.set-open { root.select-settings-tab(root.s-tab); }
         else { settings-button.focus(); }
     }
-    function select-settings-tab(index: int) {
-        root.s-tab = mod(index + 3, 3);
-        if root.s-tab == 0 { general-tab.focus(); }
-        if root.s-tab == 1 { downloads-tab.focus(); }
-        if root.s-tab == 2 { browser-tab.focus(); }
-    }
+    function select-settings-tab(index: int) { settings-dialog.select-settings-tab(index); }
     in property <[string]> languages;
     in-out property <int> s-language;
     in-out property <string> s-folder;
@@ -158,9 +154,19 @@ export component AppWindow inherits Window {
     // Closing a dialog destroys its focused element; hand focus back so shortcuts keep working.
     changed add-open => { if !root.add-open { keyboard-guard.focus(); } }
     changed del-open => { if !root.del-open { keyboard-guard.focus(); } }
-    // Visible index of the selected row (-1 none); keeps keyboard selection in view.
+    // Column the list is sorted by (-1: date added), and a click on a column's header.
+    in property <int> sort-column: -1;
+    in property <bool> sort-descending;
+    callback sort-clicked(int);
+    // Save the unfinished downloads to a file, or add the ones from such a file (paused).
+    in property <bool> queue-busy;
+    callback export-queue();
+    callback import-queue();
+    // Visible index of the selected row (-1 none). Rust counts reveal-request up when that row
+    // should be scrolled into view; a row that only moves while sorted values change stays put.
     in property <int> selected-row: -1;
-    changed selected-row => {
+    in property <int> reveal-request;
+    changed reveal-request => {
         if root.selected-row >= 0 {
             let top = root.selected-row * 40px;
             if top < -list-view.content-y {
@@ -190,12 +196,12 @@ export component AppWindow inherits Window {
                 root.select-settings-tab(root.s-tab + (event.modifiers.shift ? -1 : 1));
                 return accept;
             }
-            if event.text == Key.Tab && !event.modifiers.shift && settings-save.has-focus {
-                general-tab.focus();
+            if event.text == Key.Tab && !event.modifiers.shift && settings-dialog.save-focused {
+                settings-dialog.focus-first-tab();
                 return accept;
             }
-            if event.text == Key.Tab && event.modifiers.shift && general-tab.has-focus {
-                settings-save.focus();
+            if event.text == Key.Tab && event.modifiers.shift && settings-dialog.first-tab-focused {
+                settings-dialog.focus-save();
                 return accept;
             }
         }
@@ -341,6 +347,23 @@ export component AppWindow inherits Window {
                         accessible-label: @tr("Clear search");
                         clicked => { root.search = ""; root.search-changed(""); }
                     }
+                    Rectangle {
+                        HorizontalLayout {
+                            Button { text: @tr("List") + " ▼"; accessible-label: @tr("List menu"); clicked => { list-menu.show({ x: 0px, y: 0px }); } }
+                        }
+                        // Empty area below the button: it only anchors the menu.
+                        list-menu := ContextMenuArea {
+                            y: parent.height + 2px;
+                            width: 0px;
+                            height: 0px;
+                            Menu {
+                                MenuItem { title: @tr("Sort by date added"); enabled: root.sort-column >= 0; activated => { root.sort-clicked(-1); } }
+                                MenuSeparator { }
+                                MenuItem { title: @tr("Export unfinished downloads…"); enabled: !root.queue-busy && root.counts[0] > root.counts[2]; activated => { root.export-queue(); } }
+                                MenuItem { title: @tr("Import download list…"); enabled: !root.queue-busy; activated => { root.import-queue(); } }
+                            }
+                        }
+                    }
                 }
                 // One horizontal owner keeps fixed-width headers and rows aligned.
                 // The ListView inside owns only vertical scrolling.
@@ -359,13 +382,13 @@ export component AppWindow inherits Window {
                         padding-left: 12px;
                         padding-right: 12px;
                         spacing: 10px;
-                        HeaderCell { text: @tr("Name"); horizontal-stretch: 1; min-width: 160px; }
-                        HeaderCell { text: @tr("Size"); width: 80px; }
-                        HeaderCell { text: @tr("Progress"); width: 170px; }
-                        HeaderCell { text: @tr("Speed"); width: 86px; }
-                        HeaderCell { text: @tr("Time left"); width: 70px; }
-                        HeaderCell { text: @tr("Status"); width: 90px; }
-                        HeaderCell { text: @tr("Integrity"); width: 110px; }
+                        SortHeader { text: @tr("Name"); column: 0; sort-column: root.sort-column; descending: root.sort-descending; clicked => { root.sort-clicked(0); } horizontal-stretch: 1; min-width: 160px; }
+                        SortHeader { text: @tr("Size"); column: 1; sort-column: root.sort-column; descending: root.sort-descending; clicked => { root.sort-clicked(1); } width: 80px; }
+                        SortHeader { text: @tr("Progress"); column: 2; sort-column: root.sort-column; descending: root.sort-descending; clicked => { root.sort-clicked(2); } width: 170px; }
+                        SortHeader { text: @tr("Speed"); column: 3; sort-column: root.sort-column; descending: root.sort-descending; clicked => { root.sort-clicked(3); } width: 86px; }
+                        SortHeader { text: @tr("Time left"); column: 4; sort-column: root.sort-column; descending: root.sort-descending; clicked => { root.sort-clicked(4); } width: 70px; }
+                        SortHeader { text: @tr("Status"); column: 5; sort-column: root.sort-column; descending: root.sort-descending; clicked => { root.sort-clicked(5); } width: 90px; }
+                        SortHeader { text: @tr("Integrity"); column: 6; sort-column: root.sort-column; descending: root.sort-descending; clicked => { root.sort-clicked(6); } width: 110px; }
                     }
                     Rectangle { y: parent.height - 1px; height: 1px; background: #e3e6ea; }
                 }
@@ -379,14 +402,15 @@ export component AppWindow inherits Window {
                             background: r.selected ? #dcebfb : (rta.has-hover ? #f3f8fd : (mod(i, 2) == 1 ? #fbfcfe : white));
                             // ContextMenuArea never receives the right press because rta grabs it;
                             // rta selects the row and opens this menu through show(); items act on that
-                            // selected id, so a list refresh while the menu is open cannot retarget them.
+                            // selected id and follow its state, so a refresh or a new order while the menu
+                            // is open cannot retarget them.
                             row-menu := ContextMenuArea {
                                 Menu {
-                                    MenuItem { title: @tr("Start / Resume"); enabled: r.status == 2 || r.status == 5; activated => { root.start-clicked(); } }
-                                    MenuItem { title: @tr("Pause"); enabled: r.status == 0 || r.status == 1; activated => { root.pause-clicked(); } }
+                                    MenuItem { title: @tr("Start / Resume"); enabled: root.sel-can-start; activated => { root.start-clicked(); } }
+                                    MenuItem { title: @tr("Pause"); enabled: root.sel-can-pause; activated => { root.pause-clicked(); } }
                                     MenuSeparator { }
-                                    MenuItem { title: @tr("Open file"); enabled: r.status == 4; activated => { root.open-file(); } }
-                                    MenuItem { title: @tr("Open folder"); enabled: r.status == 4; activated => { root.open-folder(); } }
+                                    MenuItem { title: @tr("Open file"); enabled: root.d-completed; activated => { root.open-file(); } }
+                                    MenuItem { title: @tr("Open folder"); enabled: root.d-completed; activated => { root.open-folder(); } }
                                     MenuItem { title: @tr("Copy URL"); activated => { root.copy-url(); } }
                                     MenuSeparator { }
                                     MenuItem { title: @tr("Delete…"); activated => { root.del-file = false; root.del-open = true; } }
@@ -470,6 +494,7 @@ export component AppWindow inherits Window {
                             spacing: 8px;
                             if root.counts[0] == 0: Button { text: @tr("Add download"); primary: true; clicked => { root.add-clicked(); } }
                             if root.counts[0] == 0: Button { text: @tr("Connect browser"); clicked => { root.settings-clicked(); root.select-settings-tab(2); } }
+                            if root.counts[0] == 0: Button { text: @tr("Import download list…"); enabled: !root.queue-busy; clicked => { root.import-queue(); } }
                             if root.counts[0] > 0: Button {
                                 text: @tr("All downloads");
                                 // Returning to all downloads also clears any search, so the list is not left filtered.
@@ -489,83 +514,32 @@ export component AppWindow inherits Window {
                 }
                 // ---------- details ----------
                 Rectangle { height: 1px; background: #e3e6ea; }
-                Rectangle {
-                    // Share the column with the list (about 40%, at most 300px) via stretch;
-                    // referring to root.height here makes a layout binding loop.
-                    min-height: 0px;
-                    preferred-height: 0px;
-                    max-height: root.has-selection ? 300px : 0px;
-                    vertical-stretch: root.has-selection ? 0.67 : 0;
-                    visible: root.has-selection;
-                    background: #fbfcfd;
-                    ScrollView {
-                    content-width: self.width;
-                    horizontal-scrollbar-policy: always-off;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 10px;
-                            Text { text: root.d-name; font-size: 15px; font-weight: 600; overflow: elide; horizontal-stretch: 1; }
-                            Button { text: @tr("Preview"); enabled: root.d-completed && !root.reveal-busy; clicked => { root.preview(); } }
-                            Button { text: @tr("Copy URL"); clicked => { root.copy-url(); } }
-                            Button { text: @tr("Open folder"); clicked => { root.open-folder(); } }
-                        }
-                        Text { text: root.d-url; color: #607080; font-size: 12px; overflow: elide; }
-                        HorizontalLayout {
-                            spacing: 18px;
-                            Text { text: @tr("Saved to") + ": " + root.d-path; font-size: 12px; color: #444; overflow: elide; horizontal-stretch: 1; }
-                            Text { text: root.d-size; font-size: 12px; color: #444; }
-                        }
-                        HorizontalLayout {
-                            spacing: 18px;
-                            Text { text: @tr("Connections") + ": " + root.d-conns; font-size: 12px; color: #444; }
-                            Text { text: @tr("Resume support") + ": " + root.d-resume; font-size: 12px; color: #444; }
-                            Text { text: root.d-error; font-size: 12px; color: #d32f2f; overflow: elide; horizontal-stretch: 1; }
-                        }
-                        if root.d-verify >= 0: HorizontalLayout {
-                            spacing: 12px;
-                            Text {
-                                text: Tr.verify(root.d-verify, root.d-verify-progress);
-                                font-size: 12px;
-                                font-weight: 600;
-                                color: root.d-verify == 1 ? #2e7d32 : root.d-verify == 2 ? #d32f2f : #444;
-                            }
-                            Text { text: root.d-algo; font-size: 12px; color: #444; }
-                            Text { text: root.d-source == "" ? "" : @tr("Source") + ": " + root.d-source; font-size: 12px; color: #607080; overflow: elide; horizontal-stretch: 1; }
-                        }
-                        if root.d-expected != "": Text { text: @tr("Expected") + ": " + root.d-expected; font-size: 11px; color: #444; overflow: elide; font-family: "monospace"; }
-                        if root.d-actual != "": Text { text: @tr("Actual") + ":   " + root.d-actual; font-size: 11px; color: root.d-verify == 2 ? #d32f2f : #444; overflow: elide; font-family: "monospace"; }
-                        if root.d-signature != "": Text { text: @tr("Signature available (not verified)") + ": " + root.d-signature; font-size: 11px; color: #607080; overflow: elide; }
-                        Text { text: @tr("Segments"); font-size: 11px; color: #8a96a3; }
-                        // per-segment progress map
-                        Rectangle {
-                            height: 18px;
-                            background: #e6e9ee;
-                            border-radius: 3px;
-                            clip: true;
-                            for s in root.d-segs: Rectangle {
-                                x: parent.width * s.x;
-                                width: max(1px, parent.width * s.w);
-                                Rectangle { x: 0; width: parent.width * s.done; background: #42a5f5; }
-                                Rectangle { x: parent.width - 1px; width: 1px; background: #ffffff; }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: @tr("Speed limit (KB/s, 0 = unlimited)"); vertical-alignment: center; font-size: 12px; horizontal-stretch: 1; wrap: word-wrap; }
-                            LineEdit { text <=> root.d-limit; width: 90px; }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text { text: @tr("Priority"); vertical-alignment: center; font-size: 12px; }
-                            ComboBox { model: [@tr("Low"), @tr("Normal"), @tr("High")]; current-index <=> root.d-priority; width: 90px; }
-                            Button { text: @tr("Apply"); clicked => { root.detail-apply(); } }
-                            Button { text: @tr("Connection / status log"); clicked => { root.show-log(); } }
-                            Rectangle { horizontal-stretch: 1; }
-                        }
-                    }
-                    }
+                DetailsPanel {
+                    has-selection: root.has-selection;
+                    reveal-busy: root.reveal-busy;
+                    d-name: root.d-name;
+                    d-url: root.d-url;
+                    d-path: root.d-path;
+                    d-size: root.d-size;
+                    d-resume: root.d-resume;
+                    d-conns: root.d-conns;
+                    d-error: root.d-error;
+                    d-completed: root.d-completed;
+                    d-segs: root.d-segs;
+                    d-verify: root.d-verify;
+                    d-verify-progress: root.d-verify-progress;
+                    d-algo: root.d-algo;
+                    d-expected: root.d-expected;
+                    d-actual: root.d-actual;
+                    d-source: root.d-source;
+                    d-signature: root.d-signature;
+                    d-limit <=> root.d-limit;
+                    d-priority <=> root.d-priority;
+                    preview => { root.preview(); }
+                    copy-url => { root.copy-url(); }
+                    open-folder => { root.open-folder(); }
+                    detail-apply => { root.detail-apply(); }
+                    show-log => { root.show-log(); }
                 }
             }
         }
@@ -599,30 +573,20 @@ export component AppWindow inherits Window {
     }
 
     // ---------- add dialog ----------
-    if root.add-open: Dialog {
-        title: @tr("Add download");
-        Text { text: @tr("URLs (one per line, duplicates are ignored)"); }
-        add-urls := TextEdit { init => { self.focus(); } text <=> root.add-url; preferred-height: 110px; accessible-label: @tr("Download URLs"); }
-        HorizontalLayout {
-            Button { text: @tr("Paste links"); enabled: !root.add-busy; clicked => { root.paste-links(); } }
-            Button { text: @tr("Import torrent / Metalink…"); enabled: !root.add-busy; clicked => { root.import-files(); } }
-        }
-        Field { label: @tr("Download mode"); ComboBox { model: [@tr("Automatic"), @tr("Webpage media (Rust)"), @tr("Audio as MP3 (YouTube)")]; current-index <=> root.add-kind; horizontal-stretch: 1; } }
-        Field {
-            label: @tr("Save to");
-            LineEdit { text <=> root.add-folder; placeholder-text: @tr("Default folder for the file type"); horizontal-stretch: 1; }
-            Button { text: @tr("Browse…"); clicked => { root.add-folder = root.browse(0); } }
-        }
-        Field { label: @tr("Connections (0 = automatic / site default)"); SpinBox { value <=> root.add-conns; minimum: 0; maximum: 32; } Rectangle { horizontal-stretch: 1; } }
-        Field { label: @tr("Checksum (MD5 / SHA-1 / SHA-256 / SHA-512, optional)"); LineEdit { text <=> root.add-checksum; horizontal-stretch: 1; } }
-        CheckBox { text: @tr("Start immediately"); checked <=> root.add-start; }
-        if root.add-error != "": Text { text: root.add-error; color: #d32f2f; wrap: word-wrap; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 8px;
-            Button { text: @tr("Cancel"); enabled: !root.add-busy; clicked => { root.add-open = false; } }
-            Button { text: root.add-busy ? @tr("Working…") : @tr("OK"); enabled: !root.add-busy; primary: true; clicked => { root.add-ok(); } }
-        }
+    if root.add-open: AddDialog {
+        add-open <=> root.add-open;
+        add-busy: root.add-busy;
+        add-kind <=> root.add-kind;
+        add-url <=> root.add-url;
+        add-folder <=> root.add-folder;
+        add-conns <=> root.add-conns;
+        add-checksum <=> root.add-checksum;
+        add-start <=> root.add-start;
+        add-error <=> root.add-error;
+        import-files => { root.import-files(); }
+        paste-links => { root.paste-links(); }
+        add-ok => { root.add-ok(); }
+        browse(which) => { return root.browse(which); }
     }
 
     // ---------- delete dialog ----------
@@ -650,168 +614,39 @@ export component AppWindow inherits Window {
     }
 
     // ---------- settings dialog ----------
-    // The shell stays outside the scroll owner so tabs and actions never scroll away.
-    settings-overlay := Rectangle {
-        visible: root.set-open;
-        background: #00000060;
-        TouchArea { }
-        settings-shell := Rectangle {
-            width: min(704px, parent.width - 32px);
-            height: min(560px, parent.height - 32px);
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: Palette.surface;
-            border-radius: 10px;
-            drop-shadow-blur: 18px;
-            drop-shadow-color: #00000050;
-            forward-focus: general-tab;
-            VerticalLayout {
-                spacing: 0px;
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 4px;
-                    Text { text: @tr("Settings"); color: Palette.text; font-size: 20px; font-weight: 700; }
-                    Text { text: @tr("Make Downloader work the way you do."); color: Palette.muted; wrap: word-wrap; }
-                }
-                FocusScope {
-                    height: 40px;
-                    accessible-role: tab-list;
-                    accessible-item-count: 3;
-                    capture-key-pressed(event) => {
-                        if event.text == Key.LeftArrow { root.select-settings-tab(root.s-tab - 1); return accept; }
-                        if event.text == Key.RightArrow { root.select-settings-tab(root.s-tab + 1); return accept; }
-                        return reject;
-                    }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        padding-bottom: 8px;
-                        spacing: 8px;
-                        general-tab := Button {
-                            text: @tr("General");
-                            accessible-role: tab;
-                            accessible-item-selectable: true;
-                            accessible-item-index: 0;
-                            accessible-item-selected: root.s-tab == 0;
-                            primary: root.s-tab == 0;
-                            clicked => { root.select-settings-tab(0); }
-                        }
-                        downloads-tab := Button {
-                            text: @tr("Downloads");
-                            accessible-role: tab;
-                            accessible-item-selectable: true;
-                            accessible-item-index: 1;
-                            accessible-item-selected: root.s-tab == 1;
-                            primary: root.s-tab == 1;
-                            clicked => { root.select-settings-tab(1); }
-                        }
-                        browser-tab := Button {
-                            text: @tr("Browser extension");
-                            accessible-role: tab;
-                            accessible-item-selectable: true;
-                            accessible-item-index: 2;
-                            accessible-item-selected: root.s-tab == 2;
-                            primary: root.s-tab == 2;
-                            clicked => { root.select-settings-tab(2); }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                }
-                Rectangle { height: 1px; background: Palette.border; }
-                settings-body := ScrollView {
-                    min-height: 0px;
-                    vertical-stretch: 1;
-                    content-width: self.width;
-                    horizontal-scrollbar-policy: always-off;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 12px;
-                        if root.s-tab == 0: VerticalLayout {
-                            spacing: 12px;
-                            Text { text: @tr("Language and behavior"); color: Palette.text; font-size: 15px; font-weight: 600; }
-                            Field { label: @tr("Language"); ComboBox { model: root.languages; current-index <=> root.s-language; accessible-label: @tr("Language"); horizontal-stretch: 1; } }
-                            CheckBox { text: @tr("Watch the clipboard for download links"); checked <=> root.s-clip; }
-                            CheckBox { text: @tr("Download copied links automatically (skip the add dialog)"); checked <=> root.s-clip-auto; enabled: root.s-clip; }
-                            CheckBox { text: @tr("Start at sign-in (minimized to the tray)"); checked <=> root.s-login; }
-                            CheckBox { text: @tr("Verify downloads automatically (look for checksum files)"); checked <=> root.s-verify; }
-                            Rectangle { height: 1px; background: Palette.border; }
-                            Text { text: @tr("Storage"); color: Palette.text; font-size: 15px; font-weight: 600; }
-                            Field {
-                                label: @tr("Download folder");
-                                LineEdit { text <=> root.s-folder; accessible-label: @tr("Download folder"); horizontal-stretch: 1; }
-                                Button { text: @tr("Browse…"); clicked => { root.s-folder = root.browse(1); } }
-                            }
-                            CheckBox { text: @tr("Sort into category sub-folders (Video, Music, …)"); checked <=> root.s-catfolders; }
-                        }
-                        if root.s-tab == 1: VerticalLayout {
-                            spacing: 12px;
-                            Text { text: @tr("Transfers"); color: Palette.text; font-size: 15px; font-weight: 600; }
-                            Field { label: @tr("Max simultaneous downloads"); SpinBox { value <=> root.s-concurrent; accessible-label: @tr("Max simultaneous downloads"); minimum: 1; maximum: 20; } Rectangle { horizontal-stretch: 1; } }
-                            Field { label: @tr("Connections per download"); SpinBox { value <=> root.s-conns; accessible-label: @tr("Connections per download"); minimum: 1; maximum: 32; } Rectangle { horizontal-stretch: 1; } }
-                            Field { label: @tr("Global speed limit (KB/s, 0 = unlimited)"); LineEdit { text <=> root.s-global; accessible-label: @tr("Global speed limit (KB/s, 0 = unlimited)"); input-type: decimal; horizontal-stretch: 1; } }
-                            Field { label: @tr("Default limit per download (KB/s)"); LineEdit { text <=> root.s-perdl; accessible-label: @tr("Default limit per download (KB/s)"); input-type: decimal; horizontal-stretch: 1; } }
-                            Field { label: @tr("Retries"); SpinBox { value <=> root.s-retries; accessible-label: @tr("Retries"); minimum: 0; maximum: 50; } Rectangle { horizontal-stretch: 1; } }
-                            Rectangle { height: 1px; background: Palette.border; }
-                            Text { text: @tr("Network and schedule"); color: Palette.text; font-size: 15px; font-weight: 600; }
-                            Field { label: @tr("Proxy"); LineEdit { text <=> root.s-proxy; accessible-label: @tr("Proxy"); placeholder-text: "http://host:8080 / socks5://host:1080"; horizontal-stretch: 1; } }
-                            CheckBox { text: @tr("Only download between"); checked <=> root.s-sched; }
-                            Field {
-                                label: @tr("Time range (HH:MM)");
-                                LineEdit { text <=> root.s-start; accessible-label: @tr("Start time"); enabled: root.s-sched; placeholder-text: "09:00"; width: 90px; }
-                                Text { text: "–"; vertical-alignment: center; color: Palette.muted; }
-                                LineEdit { text <=> root.s-stop; accessible-label: @tr("Stop time"); enabled: root.s-sched; placeholder-text: "18:00"; width: 90px; }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                        }
-                        if root.s-tab == 2: VerticalLayout {
-                            spacing: 12px;
-                            Text { text: @tr("Connect your browser"); color: Palette.text; font-size: 15px; font-weight: 600; }
-                            Text { text: @tr("Set up each browser profile once. Native host registration does not install the extension."); color: Palette.muted; wrap: word-wrap; }
-                            Field {
-                                label: @tr("Browser");
-                                ComboBox { model: ["Google Chrome", "Brave", "Microsoft Edge"]; current-index <=> root.s-browser; accessible-label: @tr("Browser"); enabled: !root.browser-busy; horizontal-stretch: 1; }
-                                Button { text: @tr("Refresh"); enabled: !root.browser-busy; clicked => { root.browser-refresh(); } }
-                            }
-                            Text { text: @tr("Native host") + ": " + (root.browser-status == "" ? Tr.browser-unchecked() : root.browser-status); color: Palette.text; wrap: word-wrap; }
-                            Text { text: @tr("1. Register the native host"); color: Palette.text; font-weight: 600; wrap: word-wrap; }
-                            HorizontalLayout {
-                                Button { text: @tr("Register / repair"); enabled: !root.browser-busy; clicked => { root.browser-register(); } }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                            Text { text: @tr("2. Open extensions, enable Developer mode, then choose Load unpacked."); color: Palette.text; font-weight: 600; wrap: word-wrap; }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Button { text: @tr("Open extensions"); enabled: !root.browser-busy; clicked => { root.browser-open-page(); } }
-                                Button { text: @tr("Open extension folder"); enabled: !root.browser-busy && root.browser-folder != ""; clicked => { root.browser-open-folder(); } }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                            Text { text: @tr("3. Select this folder. In the extension options, choose Check connection."); color: Palette.text; font-weight: 600; wrap: word-wrap; }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                LineEdit { text: root.browser-folder; accessible-label: @tr("Extension folder"); read-only: true; horizontal-stretch: 1; placeholder-text: @tr("Extension folder unavailable"); }
-                                Button { text: @tr("Copy path"); enabled: !root.browser-busy && root.browser-folder != ""; clicked => { root.browser-copy-path(); } }
-                            }
-                            Text { text: @tr("Chrome Web Store listing is not available yet. Install the bundled extension manually."); color: Palette.muted; wrap: word-wrap; }
-                            Text { text: @tr("Browser setup actions apply immediately. Save only applies to app preferences."); color: Palette.muted; wrap: word-wrap; }
-                        }
-                    }
-                }
-                Rectangle { height: 1px; background: Palette.border; }
-                // Feedback belongs with the pinned actions, including validation errors from another tab.
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
-                    if root.s-error != "": Text { text: root.s-error; color: Palette.error; wrap: word-wrap; max-height: 56px; overflow: elide; }
-                    if root.s-tab == 2 && root.browser-message != "": Text { text: root.browser-message; color: Palette.text; wrap: word-wrap; max-height: 56px; overflow: elide; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: @tr("Ctrl+Tab switches sections · Esc cancels"); color: Palette.muted; font-size: 11px; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
-                        Button { text: @tr("Cancel"); clicked => { root.set-open = false; } }
-                        settings-save := Button { text: @tr("Save"); primary: true; clicked => { root.settings-ok(); } }
-                    }
-                }
-            }
-        }
+    settings-dialog := SettingsDialog {
+        set-open <=> root.set-open;
+        s-tab <=> root.s-tab;
+        s-browser <=> root.s-browser;
+        browser-status: root.browser-status;
+        browser-folder: root.browser-folder;
+        browser-message: root.browser-message;
+        browser-busy: root.browser-busy;
+        languages: root.languages;
+        s-language <=> root.s-language;
+        s-folder <=> root.s-folder;
+        s-catfolders <=> root.s-catfolders;
+        s-concurrent <=> root.s-concurrent;
+        s-conns <=> root.s-conns;
+        s-global <=> root.s-global;
+        s-perdl <=> root.s-perdl;
+        s-retries <=> root.s-retries;
+        s-proxy <=> root.s-proxy;
+        s-sched <=> root.s-sched;
+        s-start <=> root.s-start;
+        s-stop <=> root.s-stop;
+        s-clip <=> root.s-clip;
+        s-clip-auto <=> root.s-clip-auto;
+        s-login <=> root.s-login;
+        s-verify <=> root.s-verify;
+        s-error <=> root.s-error;
+        browser-refresh => { root.browser-refresh(); }
+        browser-register => { root.browser-register(); }
+        browser-open-page => { root.browser-open-page(); }
+        browser-open-folder => { root.browser-open-folder(); }
+        browser-copy-path => { root.browser-copy-path(); }
+        settings-ok => { root.settings-ok(); }
+        browse(which) => { return root.browse(which); }
     }
     if root.exit-open: Dialog {
         title: Tr.exit-title();
