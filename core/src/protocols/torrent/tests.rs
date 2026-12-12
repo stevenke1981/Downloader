@@ -61,6 +61,64 @@ async fn magnet_metadata_and_multifile_via_embedded_peer() {
     swarm.stop().await;
 }
 
+/// The only peer drops the first metadata connection and ignores the second one.
+/// librqbit never redials it, so the download itself has to start again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn magnet_metadata_survives_lost_first_connections() {
+    let swarm = Swarm::new(false, 48 * 1024 + 7).await;
+    let seed = swarm.session.listen_addr().unwrap();
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = relay.local_addr().unwrap();
+    let relay = tokio::spawn(async move {
+        drop(relay.accept().await.unwrap());
+        let _ignored = relay.accept().await.unwrap();
+        loop {
+            let (mut client, _) = relay.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut seed = tokio::net::TcpStream::connect(seed).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut seed).await;
+            });
+        }
+    });
+    // A silent tracker keeps the peer search open without offering another peer.
+    let tracker = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let magnet = librqbit::Magnet::parse(&swarm.magnet).unwrap();
+    let source = format!(
+        "magnet:?xt=urn:btih:{}&tr=http://{}/announce&x.pe={peer}",
+        magnet.as_id20().unwrap().as_string(),
+        tracker.local_addr().unwrap()
+    );
+    let stage = tempfile::tempdir().unwrap();
+    let ctx = context(Arc::new(RateLimiter::new(0)), Arc::new(RateLimiter::new(0)));
+    assert_eq!(
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            download(task(source), ctx, stage.path())
+        )
+        .await
+        .expect("a lost metadata connection stalled the magnet")
+        .unwrap(),
+        Outcome::Completed
+    );
+    swarm.check(stage.path()).await;
+    relay.abort();
+    swarm.stop().await;
+}
+
+/// See the comment on `disable_trackers` in the fixture.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fixture_seed_never_dials_itself() {
+    let swarm = Swarm::new(false, 16 * 1024).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let seen = swarm.session.with_torrents(|torrents| {
+        torrents
+            .map(|(_, seed)| seed.live().unwrap().stats_snapshot().peer_stats.seen)
+            .sum::<u32>()
+    });
+    assert_eq!(seen, 0, "the tracker sent the seed its own address");
+    swarm.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn http_descriptor_and_single_file_via_tracker() {
     let swarm = Swarm::new(false, 96 * 1024 + 173).await;

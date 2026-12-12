@@ -66,12 +66,7 @@ async fn transfer(task: Arc<Mutex<Task>>, ctx: &Ctx, stage: &Path) -> Result<(),
             if bytes.len() + chunk.len() > MAX_DESCRIPTOR {
                 return Err("Metalink descriptor exceeds 4 MiB".into());
             }
-            tokio::time::sleep(
-                ctx.global
-                    .reserve(chunk.len() as u64)
-                    .max(ctx.local.reserve(chunk.len() as u64)),
-            )
-            .await;
+            ctx.pace(chunk.len() as u64).await;
             bytes.extend_from_slice(&chunk);
         }
         (
@@ -187,12 +182,7 @@ async fn transfer(task: Arc<Mutex<Task>>, ctx: &Ctx, stage: &Path) -> Result<(),
                         let mut received = 0u64;
                         while let Some(chunk) = stream.next().await {
                             let chunk = chunk.map_err(|_| "Metalink mirror body failed")?;
-                            tokio::time::sleep(
-                                ctx.global
-                                    .reserve(chunk.len() as u64)
-                                    .max(ctx.local.reserve(chunk.len() as u64)),
-                            )
-                            .await;
+                            ctx.pace(chunk.len() as u64).await;
                             received = received
                                 .checked_add(chunk.len() as u64)
                                 .ok_or("Metalink length overflow")?;

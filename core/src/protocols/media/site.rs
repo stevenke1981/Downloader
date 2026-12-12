@@ -1,18 +1,20 @@
-//! Built-in site resolvers (YouTube, X) feeding the native media transfer.
+//! Built-in site resolvers (YouTube, X, Facebook) feeding the native media transfer.
 //!
 //! The resolvers in `protocols::sites` return direct stream URLs; this file downloads
 //! them, muxes split YouTube video and audio in process, converts YouTube audio to MP3
 //! and names the payload after the title. Built-in resolvers take these hosts before
 //! any external resolver module is consulted (see `protocols::handles`).
 use super::{Transfer, mp3, mp4mux};
-use crate::protocols::sites::x;
 use crate::protocols::sites::youtube::{self, Choice, Stream};
+use crate::protocols::sites::{facebook, x};
 use crate::task::DownloadKind;
 use crate::util;
 use reqwest::Url;
 use std::path::Path;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
+
+mod fb;
 
 /// Googlevideo throttles long single responses; ~10 MiB ranges keep full speed.
 const CHUNK: u64 = 10 << 20;
@@ -26,6 +28,8 @@ const PROBE: u64 = 64 << 10;
 pub(super) struct Sites {
     pub youtube: Url,
     pub x: Url,
+    pub facebook: Url,
+    pub fb_watch: Url,
     pub chunk: u64,
 }
 
@@ -34,6 +38,8 @@ impl Default for Sites {
         Self {
             youtube: Url::parse(youtube::DEFAULT_BASE).expect("static URL"),
             x: Url::parse(x::SYNDICATION).expect("static URL"),
+            facebook: Url::parse(facebook::WEB).expect("static URL"),
+            fb_watch: Url::parse(facebook::SHORT).expect("static URL"),
             chunk: CHUNK,
         }
     }
@@ -69,6 +75,10 @@ impl Transfer {
                 .unwrap()
                 .append_log(format!("X post video resolved ({} bit/s)", video.bitrate));
             self.http(video.url).await?;
+            return Ok(true);
+        }
+        if let Some(target) = facebook::target(url) {
+            self.facebook(&target, sites).await?;
             return Ok(true);
         }
         Ok(false)

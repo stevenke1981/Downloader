@@ -5,13 +5,18 @@
 //! remaining segment in half, so slow connections never hold up the download.
 mod http;
 mod mirrors;
+mod part;
+mod prepare;
+mod publish;
 mod segments;
+mod space;
 mod worker;
 
 #[cfg(test)]
 use http::content_range;
 use http::{Probe, probe, response_range, same_origin};
 use mirrors::{Fail, Source};
+use segments::{advance, check_tiling};
 pub use segments::{claim, plan_segments};
 use worker::Shared;
 
@@ -42,6 +47,14 @@ pub struct Ctx {
     pub cancel: CancellationToken,
     /// Look for checksum files / headers automatically after downloading.
     pub verify: bool,
+}
+
+impl Ctx {
+    /// Waits until both speed limits let `n` more bytes pass, and reacts at once when either of
+    /// them is changed. Drop the future to cancel.
+    pub async fn pace(&self, n: u64) {
+        tokio::join!(self.local.acquire(n), self.global.acquire(n));
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,143 +252,9 @@ async fn run_source(
         Vec::new()
     };
 
-    let (part, conns) = {
-        let mut t = task.lock().unwrap();
-        if let Some(k) = src.mirror {
-            let partial = t.downloaded() > 0
-                && t.segments.iter().all(|s| s.end != u64::MAX)
-                && !t.file_name.is_empty()
-                && t.part_path().exists();
-            if !mirrors::accepts(t.total, partial, &p) {
-                t.append_log(format!(
-                    "HTTP mirror {k} skipped: size differs or no range support"
-                ));
-                return Err(Fail::Source(format!("mirror {k} skipped")));
-            }
-            if !partial {
-                // R3: start again from byte 0 with a fresh segment plan.
-                t.segments.clear();
-            }
-        }
-        if t.file_name.is_empty() {
-            let suggested = t
-                .suggested_name
-                .as_deref()
-                .map(util::sanitize)
-                .filter(|n| !n.is_empty())
-                .filter(|n| {
-                    !p.drive_download
-                        || !matches!(
-                            n.to_ascii_lowercase().as_str(),
-                            "identifier" | "uc" | "download" | "view" | "open"
-                        )
-                });
-            // A mirror names the file after the URL the user asked for, if that URL has a name.
-            let server = match src.mirror {
-                Some(_) => {
-                    let effective = t.resolved_url.as_deref().unwrap_or(&t.url);
-                    Some(util::name_from_url(effective))
-                        .filter(|n| n != "download")
-                        .or_else(|| p.name.clone())
-                }
-                None => p.name.clone(),
-            };
-            let name = suggested.or(server).unwrap_or_else(|| "download".into());
-            // A leftover .part (possibly another task's) is never reused, whatever the policy.
-            let policy = if t.dir.join(format!("{name}.part")).exists() {
-                ConflictPolicy::Rename
-            } else {
-                t.conflict
-            };
-            t.file_name = if policy == ConflictPolicy::Overwrite && t.dir.join(&name).exists() {
-                // Keep the old file until the new one is verified.
-                *wanted = Some(name.clone());
-                util::unique_name(&t.dir, &name)
-            } else {
-                util::resolve_conflict(&t.dir, &name, policy).map_err(Fail::Local)?
-            };
-            t.category = Category::from_name(&t.file_name);
-        }
-        // A mirror has its own validators; R1/R2 above replace this check for it.
-        let changed = src.mirror.is_none()
-            && ((t.etag.is_some() && p.etag.is_some() && t.etag != p.etag)
-                || (t.last_modified.is_some()
-                    && p.last_modified.is_some()
-                    && t.last_modified != p.last_modified)
-                || (t.total.is_some()
-                    && p.total.is_some()
-                    && t.total != p.total
-                    && t.segments.iter().all(|s| s.end != u64::MAX))
-                || !p.range
-                || !t.part_path().exists());
-        if changed && t.downloaded() > 0 {
-            t.segments.clear();
-        }
-        if t.segments.is_empty() {
-            t.total = p.total;
-            t.segments = match (p.range, p.total) {
-                (true, Some(n)) => plan_segments(n, t.connections),
-                (_, Some(n)) => vec![Seg::new(0, n)],
-                _ => vec![Seg::new(0, u64::MAX)],
-            };
-        }
-        for s in &mut t.segments {
-            s.busy = false;
-        }
-        // The primary's validators stay, so a later run can resume against the primary.
-        if src.mirror.is_none() {
-            t.etag = p.etag.clone();
-            t.last_modified = p.last_modified.clone();
-        }
-        t.final_url = Some(p.url.clone());
-        // A mirror's (usually empty) list never hides a digest the primary advertised.
-        if src.mirror.is_none() || t.header_checksums.is_empty() {
-            t.header_checksums = p.checksums.clone();
-        }
-        t.resumable = p.range;
-        t.error = None;
-        let conns = if p.range { t.connections.max(1) } else { 1 };
-        if src.mirror.is_none() {
-            t.append_log(format!(
-                "HTTP transfer started ({conns} connection(s), ranges: {})",
-                p.range
-            ));
-        }
-        (t.part_path(), conns)
-    };
-
-    std::fs::create_dir_all(part.parent().unwrap())
-        .map_err(|e| Fail::Local(format!("cannot create folder: {e}")))?;
-    // Space already reserved by an earlier set_len of this .part does not need to be found again.
-    let fresh = task.lock().unwrap().downloaded() == 0;
-    let have = if fresh {
-        0
-    } else {
-        std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0)
-    };
-    let need: u64 = match task.lock().unwrap().total {
-        Some(n) => n.saturating_sub(have),
-        None => 0,
-    };
-    if need > 0
-        && let Some(free) = util::free_space(part.parent().unwrap())
-        && need > free
-    {
-        return Err(Fail::Local(format!(
-            "not enough disk space: need {}, {} free",
-            util::human_size(need),
-            util::human_size(free)
-        )));
-    }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(fresh)
-        .open(&part)
-        .map_err(|e| Fail::Local(format!("cannot open {}: {e}", part.display())))?;
-    if let (true, Some(n)) = (fresh, p.total) {
-        let _ = file.set_len(n);
-    }
+    let (part, conns) = prepare::prepare(task, src, &p, wanted)?;
+    // Held until this function returns, or its future is dropped: other downloads count the space.
+    let (file, _space) = part::open(task, &part, conns)?;
 
     let sh = Arc::new(Shared {
         task: task.clone(),
@@ -392,100 +271,14 @@ async fn run_source(
         user_agent: src.user_agent.clone(),
         ctx: ctx.clone(),
     });
-    let mut set = tokio::task::JoinSet::new();
-    for _ in 0..conns {
-        set.spawn(sh.clone().worker());
-    }
-    // A local failure (disk, write) wins over a server failure: no mirror can fix it.
-    let mut last_err: Option<Fail> = None;
-    while let Some(r) = set.join_next().await {
-        if let Ok(Err(e)) = r
-            && !matches!(last_err, Some(Fail::Local(_)))
-        {
-            last_err = Some(e);
-        }
-    }
-    drop(sh);
+    let last_err = worker::transfer(sh, conns).await;
     if ctx.cancel.is_cancelled() {
         task.lock()
             .unwrap()
             .append_log("HTTP transfer stopped; partial data retained");
         return Ok(Outcome::Cancelled);
     }
-    let (complete, total, final_path) = {
-        let t = task.lock().unwrap();
-        let complete = t.segments.iter().all(Seg::done);
-        let total = t.total.unwrap_or_else(|| t.downloaded());
-        (complete, total, t.final_path())
-    };
-    if !complete {
-        return Err(last_err.unwrap_or_else(|| Fail::Source("download incomplete".into())));
-    }
-    // Every byte of [0, total) must be covered by a finished segment.
-    {
-        let t = task.lock().unwrap();
-        let mut ranges: Vec<(u64, u64)> = t.segments.iter().map(|s| (s.start, s.end)).collect();
-        ranges.sort();
-        let mut covered = 0u64;
-        for (a, b) in ranges {
-            if a > covered {
-                return Err(Fail::Local(format!(
-                    "download incomplete: gap at byte {covered}"
-                )));
-            }
-            covered = covered.max(b);
-        }
-        if covered < total {
-            return Err(Fail::Local(format!(
-                "download incomplete: {covered} of {total} bytes"
-            )));
-        }
-    }
-    {
-        let f = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&part)
-            .map_err(|e| Fail::Local(e.to_string()))?;
-        f.set_len(total).map_err(|e| Fail::Local(e.to_string()))?;
-    }
-    let final_path = if final_path.exists() {
-        let mut t = task.lock().unwrap();
-        match t.conflict {
-            // Publish beside the old file; it is replaced after verification.
-            ConflictPolicy::Overwrite => {
-                *wanted = Some(t.file_name.clone());
-                let n = util::unique_name(&t.dir, &t.file_name);
-                t.file_name = n;
-                t.final_path()
-            }
-            ConflictPolicy::Skip => {
-                return Err(Fail::Local(format!(
-                    "file exists: {}",
-                    final_path.display()
-                )));
-            }
-            ConflictPolicy::Rename => {
-                let n = util::unique_name(&t.dir, &t.file_name);
-                t.file_name = n;
-                t.final_path()
-            }
-        }
-    } else {
-        final_path
-    };
-    let len = std::fs::metadata(&part)
-        .map_err(|e| Fail::Local(e.to_string()))?
-        .len();
-    if len != total || p.total.is_some_and(|n| n != total) {
-        return Err(Fail::Local(format!(
-            "size mismatch: file has {len} bytes, server reported {}",
-            p.total.unwrap_or(total)
-        )));
-    }
-    std::fs::rename(&part, &final_path).map_err(|e| Fail::Local(format!("rename failed: {e}")))?;
-    if src.mirror.is_none() {
-        task.lock().unwrap().append_log("HTTP output published");
-    }
+    publish::publish(task, src, &p, &part, wanted, last_err).await?;
     Ok(Outcome::Completed)
 }
 

@@ -34,7 +34,8 @@ Run from the repository root.
 
 - Test core: `cargo test --release --locked -p downloader-core`
 - Lint core: `cargo clippy --release -p downloader-core --all-targets --locked -- -D warnings`
-- Lint as CI does: `cargo clippy --release --workspace --all-targets --locked -- -D warnings`
+- Lint as CI does: `cargo clippy --profile ci --workspace --all-targets --locked -- -D warnings`
+- Test as CI does: `cargo test --profile ci --locked`. The `ci` profile is release without LTO; never ship it.
 - Format check for the GUI (CI): `cargo fmt -p downloader --check`
 - Format one file you own: `rustfmt --edition 2024 <file>`. Avoid `cargo fmt --all` when other people's files are mid-edit.
 - Build release binaries: `cargo build --release --locked`

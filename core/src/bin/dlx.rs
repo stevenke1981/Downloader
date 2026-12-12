@@ -319,12 +319,10 @@ async fn main() {
             print_json(&json!({"event":"start","url":url,"resumed_bytes":resumed}));
         }
         let start = Instant::now();
-        let job = tokio::spawn(engine::run(task.clone(), ctx));
+        let mut job = tokio::spawn(engine::run(task.clone(), ctx));
         let mut last_save = Instant::now();
         let mut last_json = Instant::now();
-        while !job.is_finished() {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let t = task.lock().unwrap().clone();
+        let mut progress = |t: Task| {
             if last_save.elapsed() > Duration::from_secs(2) && !t.file_name.is_empty() {
                 last_save = Instant::now();
                 let _ = std::fs::write(&sp, serde_json::to_vec(&t).unwrap());
@@ -358,8 +356,16 @@ async fn main() {
                     }));
                 }
             }
-        }
-        let r = match job.await {
+        };
+        // Report every 250 ms, but return the moment the job ends instead of at the next poll.
+        let joined = loop {
+            match tokio::time::timeout(Duration::from_millis(250), &mut job).await {
+                Ok(joined) => break joined,
+                Err(_) => progress(task.lock().unwrap().clone()),
+            }
+        };
+        progress(task.lock().unwrap().clone());
+        let r = match joined {
             Ok(r) => r,
             Err(e) => {
                 if !a.quiet {

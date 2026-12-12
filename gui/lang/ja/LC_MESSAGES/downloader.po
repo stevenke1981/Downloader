@@ -219,6 +219,12 @@ msgstr "ブラウザー設定を確認できませんでした:"
 msgid "Could not copy the extension path:"
 msgstr "拡張機能のパスをコピーできませんでした:"
 
+msgid "Could not export the download list:"
+msgstr "ダウンロードリストをエクスポートできませんでした:"
+
+msgid "Could not import the download list:"
+msgstr "ダウンロードリストをインポートできませんでした:"
+
 msgid "Could not load the built-in preview:"
 msgstr "内蔵プレビューを読み込めませんでした："
 
@@ -306,6 +312,9 @@ msgstr "ダウンロード"
 msgid "Downloads are still queued, running or verifying. Exit and pause them? You can resume them when Downloader opens again."
 msgstr "待機中、ダウンロード中、または検証中の項目があります。終了して一時停止しますか？次回 Downloader を開いたときに再開できます。"
 
+msgid "Downloads imported: {} added (paused), {} skipped."
+msgstr "インポート完了: {} 件を追加（一時停止）、{} 件をスキップしました。"
+
 msgid "Drop torrent / Metalink files here to add downloads."
 msgstr "torrent／Metalink ファイルをここにドロップするとダウンロードを追加します。"
 
@@ -336,6 +345,9 @@ msgstr "Downloader を終了しますか？"
 msgid "Expected"
 msgstr "期待値"
 
+msgid "Export unfinished downloads…"
+msgstr "未完了のダウンロードをエクスポート…"
+
 msgid "Extension folder"
 msgstr "拡張機能フォルダー"
 
@@ -353,6 +365,9 @@ msgstr "FTP URL"
 
 msgid "FTP directory"
 msgstr "FTP ディレクトリー"
+
+msgid "First skipped: {}"
+msgstr "最初にスキップした項目: {}"
 
 msgid "General"
 msgstr "一般"
@@ -372,6 +387,9 @@ msgstr "高速の上限"
 msgid "Images"
 msgstr "画像"
 
+msgid "Import download list…"
+msgstr "リストをインポート…"
+
 msgid "Import torrent / Metalink…"
 msgstr "torrent／Metalink を読み込む…"
 
@@ -387,8 +405,14 @@ msgstr "言語と動作"
 msgid "Line {}: {}"
 msgstr "{} 行目：{}"
 
+msgid "List"
+msgstr "リスト"
+
 msgid "List FTP directory"
 msgstr "FTP ディレクトリーを一覧表示"
+
+msgid "List menu"
+msgstr "リストメニュー"
 
 msgid "Listen address"
 msgstr "待ち受けアドレス"
@@ -675,8 +699,17 @@ msgstr "サイズ"
 msgid "Skip"
 msgstr "スキップ"
 
+msgid "Sort by date added"
+msgstr "追加日時で並べ替え"
+
 msgid "Sort into category sub-folders (Video, Music, …)"
 msgstr "カテゴリ別のサブフォルダーに保存（動画、音楽…）"
+
+msgid "Sorted ascending"
+msgstr "昇順で並べ替え済み"
+
+msgid "Sorted descending"
+msgstr "降順で並べ替え済み"
 
 msgid "Source"
 msgstr "取得元"
@@ -767,6 +800,9 @@ msgstr "URL（1 行に 1 つ。重複は無視されます）"
 
 msgid "Unavailable"
 msgstr "利用できません"
+
+msgid "Unfinished downloads exported to {}"
+msgstr "未完了のダウンロードをエクスポートしました: {}"
 
 msgid "Unknown"
 msgstr "不明"

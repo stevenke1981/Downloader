@@ -93,10 +93,11 @@ impl Manager {
                 "invalid queue file: more than {MAX_IMPORT} downloads"
             ));
         }
-        let mut report = ImportReport::default();
-        for i in doc.downloads {
-            let url = i.url.clone();
-            let added = self.try_add(NewDownload {
+        let urls: Vec<String> = doc.downloads.iter().map(|i| i.url.clone()).collect();
+        let items = doc
+            .downloads
+            .into_iter()
+            .map(|i| NewDownload {
                 url: i.url,
                 kind: i.kind,
                 dir: i.dir,
@@ -113,7 +114,10 @@ impl Manager {
                 conflict: i.conflict,
                 unique: true,
                 ..Default::default()
-            });
+            })
+            .collect();
+        let mut report = ImportReport::default();
+        for (url, added) in urls.into_iter().zip(self.add_many(items)) {
             match added {
                 Ok(id) => report.added.push(id),
                 Err(e) => report.skipped.push((url, e)),

@@ -767,3 +767,25 @@ async fn dlxctl_add_mirror_is_stored_and_exported() {
     let _ = serve.start_kill();
     let _ = serve.wait().await;
 }
+
+#[tokio::test]
+async fn dlx_notices_a_finished_file_without_waiting_for_the_next_poll() {
+    let s = server::start(server::test_data(1 << 10), true, 0).await;
+    let state = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let urls: Vec<String> = (0..6).map(|i| s.url(&format!("small{i}.bin"))).collect();
+    let mut args = vec!["--json", "-o", out.path().to_str().unwrap()];
+    args.extend(urls.iter().map(String::as_str));
+    let run = finish(dlx(state.path(), &args)).await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    let events = run.events();
+    let seconds: Vec<f64> = event(&events, "done")
+        .iter()
+        .map(|e| e["seconds"].as_f64().unwrap())
+        .collect();
+    assert_eq!(seconds.len(), 6);
+    // A 1 KiB file from localhost takes milliseconds. Polling every 250 ms made every file take at
+    // least 0.25 s, so the fastest one stays far above this bound unless completion is seen at once.
+    let fastest = seconds.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(fastest < 0.2, "files took {seconds:?}");
+}

@@ -219,6 +219,12 @@ msgstr "Browser-Einrichtung konnte nicht geprüft werden:"
 msgid "Could not copy the extension path:"
 msgstr "Erweiterungspfad konnte nicht kopiert werden:"
 
+msgid "Could not export the download list:"
+msgstr "Die Downloadliste konnte nicht exportiert werden:"
+
+msgid "Could not import the download list:"
+msgstr "Die Downloadliste konnte nicht importiert werden:"
+
 msgid "Could not load the built-in preview:"
 msgstr "Die integrierte Vorschau konnte nicht geladen werden:"
 
@@ -306,6 +312,9 @@ msgstr "Downloads"
 msgid "Downloads are still queued, running or verifying. Exit and pause them? You can resume them when Downloader opens again."
 msgstr "Downloads sind noch in Warteschlange, laufen oder werden geprüft. Beenden und pausieren? Sie können sie beim nächsten Start von Downloader fortsetzen."
 
+msgid "Downloads imported: {} added (paused), {} skipped."
+msgstr "Import abgeschlossen: {} hinzugefügt (pausiert), {} übersprungen."
+
 msgid "Drop torrent / Metalink files here to add downloads."
 msgstr "Torrent- oder Metalink-Dateien hierher ziehen, um Downloads hinzuzufügen."
 
@@ -336,6 +345,9 @@ msgstr "Downloader beenden?"
 msgid "Expected"
 msgstr "Erwartet"
 
+msgid "Export unfinished downloads…"
+msgstr "Unfertige Downloads exportieren…"
+
 msgid "Extension folder"
 msgstr "Erweiterungsordner"
 
@@ -353,6 +365,9 @@ msgstr "FTP-URL"
 
 msgid "FTP directory"
 msgstr "FTP-Verzeichnis"
+
+msgid "First skipped: {}"
+msgstr "Zuerst übersprungen: {}"
 
 msgid "General"
 msgstr "Allgemein"
@@ -372,6 +387,9 @@ msgstr "Hohes Limit"
 msgid "Images"
 msgstr "Bilder"
 
+msgid "Import download list…"
+msgstr "Liste importieren…"
+
 msgid "Import torrent / Metalink…"
 msgstr "Torrent / Metalink importieren…"
 
@@ -387,8 +405,14 @@ msgstr "Sprache und Verhalten"
 msgid "Line {}: {}"
 msgstr "Zeile {}: {}"
 
+msgid "List"
+msgstr "Liste"
+
 msgid "List FTP directory"
 msgstr "FTP-Verzeichnis auflisten"
+
+msgid "List menu"
+msgstr "Listenmenü"
 
 msgid "Listen address"
 msgstr "Lauschadresse"
@@ -675,8 +699,17 @@ msgstr "Größe"
 msgid "Skip"
 msgstr "Überspringen"
 
+msgid "Sort by date added"
+msgstr "Nach Hinzufügedatum sortieren"
+
 msgid "Sort into category sub-folders (Video, Music, …)"
 msgstr "In Kategorie-Unterordner sortieren (Video, Musik …)"
+
+msgid "Sorted ascending"
+msgstr "Aufsteigend sortiert"
+
+msgid "Sorted descending"
+msgstr "Absteigend sortiert"
 
 msgid "Source"
 msgstr "Quelle"
@@ -767,6 +800,9 @@ msgstr "URLs (eine pro Zeile, Duplikate werden ignoriert)"
 
 msgid "Unavailable"
 msgstr "Nicht verfügbar"
+
+msgid "Unfinished downloads exported to {}"
+msgstr "Unfertige Downloads exportiert nach {}"
 
 msgid "Unknown"
 msgstr "Unbekannt"

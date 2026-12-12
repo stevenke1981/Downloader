@@ -434,10 +434,7 @@ fn route(manager: &Manager, request: Request) -> (u16, Value) {
         _ => {
             let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
             let id = parts.get(1).and_then(|id| id.parse::<u64>().ok());
-            if parts.first() != Some(&"downloads")
-                || !id
-                    .is_some_and(|id| manager.snapshots().iter().any(|download| download.id == id))
-            {
+            if parts.first() != Some(&"downloads") || !id.is_some_and(|id| manager.contains(id)) {
                 return (
                     404,
                     json!({"error":"unknown route or download","code":"invalid"}),
@@ -448,7 +445,7 @@ fn route(manager: &Manager, request: Request) -> (u16, Value) {
                 ("POST", [_, _, "start"]) => manager.start(id),
                 ("POST", [_, _, "pause"]) => manager.pause(id),
                 ("GET", [_, _]) => {
-                    return match manager.snapshots().into_iter().find(|d| d.id == id) {
+                    return match manager.snapshot(id) {
                         Some(d) => (200, json!(d)),
                         None => (404, json!({"error":"unknown download","code":"invalid"})),
                     };

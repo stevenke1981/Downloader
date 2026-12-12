@@ -4,6 +4,7 @@ mod source;
 use crate::engine::{Ctx, Outcome};
 use crate::task::{Seg, Task};
 use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, Session, SessionOptions,
 };
@@ -17,6 +18,10 @@ use tokio::time::Instant;
 
 const MAX_DESCRIPTOR: usize = 8 * 1024 * 1024;
 const METADATA_TIMEOUT: Duration = Duration::from_secs(120);
+/// librqbit dials each peer once per metadata exchange, so a peer that drops or
+/// ignores that connection would stall the magnet until METADATA_TIMEOUT. Another
+/// exchange joins the running ones after this delay, which then doubles.
+const METADATA_REDIAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 const STALL_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_millis(250);
 
@@ -92,24 +97,36 @@ pub(crate) async fn download(
     // Keep all returns after session creation inside this block so every path
     // cancels peers and closes storage before handing payload to the publisher.
     let result = async {
-        let add = match descriptor {
-            Some(bytes) => AddTorrent::from_bytes(bytes),
-            None => AddTorrent::from_url(source),
+        let exchange = || {
+            let add = match &descriptor {
+                Some(bytes) => AddTorrent::from_bytes(bytes.clone()),
+                None => AddTorrent::from_url(source),
+            };
+            session.add_torrent(add, Some(AddTorrentOptions {
+                list_only: true,
+                initial_peers: Some(initial_peers.clone()),
+                ..Default::default()
+            }))
         };
-        let mut resolve = session.add_torrent(add, Some(AddTorrentOptions {
-            list_only: true,
-            initial_peers: Some(initial_peers.clone()),
-            ..Default::default()
-        }));
+        let mut exchanges = FuturesUnordered::from_iter([exchange()]);
+        let mut redial_delay = METADATA_REDIAL;
+        let mut redial = Instant::now() + redial_delay;
         let deadline = Instant::now() + METADATA_TIMEOUT;
         let mut tick = tokio::time::interval(POLL);
         let metadata = loop {
             tokio::select! {
                 _ = ctx.cancel.cancelled() => return Ok(Outcome::Cancelled),
                 _ = tokio::time::sleep_until(deadline) => return Err("torrent metadata exchange timed out after 120 seconds".into()),
-                result = &mut resolve => break match result.map_err(|e| format!("torrent metadata failed: {e:#}"))? {
-                    AddTorrentResponse::ListOnly(metadata) => metadata,
-                    _ => return Err("unexpected torrent metadata response".into()),
+                Some(result) = exchanges.next() => match result {
+                    Ok(AddTorrentResponse::ListOnly(metadata)) => break metadata,
+                    Ok(_) => return Err("unexpected torrent metadata response".into()),
+                    Err(e) if exchanges.is_empty() => return Err(format!("torrent metadata failed: {e:#}")),
+                    Err(_) => {}, // A later exchange can still succeed.
+                },
+                _ = tokio::time::sleep_until(redial) => {
+                    exchanges.push(exchange());
+                    redial_delay *= 2;
+                    redial = Instant::now() + redial_delay;
                 },
                 _ = tick.tick() => {
                     let rate = session_rate(&ctx);
@@ -117,6 +134,7 @@ pub(crate) async fn download(
                 },
             }
         };
+        drop(exchanges); // Close the remaining metadata connections.
         for file in metadata.info.iter_file_details() {
             let path = file.filename.to_pathbuf();
             if file.attrs().symlink || file.symlink_path.is_some() || path.as_os_str().is_empty()
