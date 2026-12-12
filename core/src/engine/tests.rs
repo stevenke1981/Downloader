@@ -109,3 +109,68 @@ fn full_disk_write_gets_the_disk_class() {
     assert!(e.starts_with("write failed:"), "{e}");
     assert_ne!(util::error_code(&e), "disk");
 }
+
+#[test]
+fn a_write_in_flight_during_a_steal_is_counted_once() {
+    let total = 8 * MIN_SPLIT;
+    let mut s = vec![Seg::new(0, total)];
+    claim(&mut s, true).unwrap();
+    // The connection reads `pos` and writes a chunk that reaches past the middle; before it can
+    // record that, another connection takes the second half.
+    let (at, take) = (s[0].pos, 5 * MIN_SPLIT);
+    let thief = claim(&mut s, true).unwrap();
+    assert_eq!((s[0].end, s[thief].start), (4 * MIN_SPLIT, 4 * MIN_SPLIT));
+    advance(&mut s[0], at + take);
+    assert_eq!(s[0].pos, s[0].end, "clamped to the new end");
+    assert_eq!(
+        s[thief].pos, s[thief].start,
+        "the thief still owes its half"
+    );
+    check_tiling(&s, total).unwrap();
+    let done: u64 = s.iter().map(|s| s.pos - s.start).sum();
+    assert_eq!(done, 4 * MIN_SPLIT);
+    // A chunk of nothing changes nothing, and progress never goes back.
+    advance(&mut s[0], 0);
+    assert!(s[0].done());
+}
+
+#[test]
+fn tiling_is_exact() {
+    let seg = |start, pos, end| Seg {
+        start,
+        pos,
+        end,
+        busy: false,
+    };
+    for (segs, total) in [
+        (vec![seg(0, 0, 10)], 10),
+        (vec![seg(5, 10, 10), seg(0, 3, 5)], 10),
+        (vec![seg(0, 0, 0)], 0),
+        (vec![seg(0, 0, 0), seg(0, 4, 4)], 4),
+        (plan_segments(10 << 20, 7), 10 << 20),
+    ] {
+        assert_eq!(check_tiling(&segs, total), Ok(()), "{segs:?}");
+    }
+    for (segs, total, why) in [
+        (vec![], 10, "0 of 10 bytes"),
+        (vec![seg(0, 5, 9)], 10, "9 of 10 bytes"),
+        (vec![seg(0, 5, 11)], 10, "11 of 10 bytes"),
+        (
+            vec![seg(0, 5, u64::MAX)],
+            10,
+            "18446744073709551615 of 10 bytes",
+        ),
+        (vec![seg(1, 1, 10)], 10, "gap at byte 0"),
+        (vec![seg(0, 4, 4), seg(6, 6, 10)], 10, "gap at byte 4"),
+        (vec![seg(0, 6, 6), seg(4, 4, 10)], 10, "overlap at byte 4"),
+        (vec![seg(0, 0, 10), seg(0, 0, 10)], 10, "overlap at byte 0"),
+        (vec![seg(0, 11, 10)], 10, "bad segment at byte 0"),
+        (
+            vec![seg(0, 5, 5), seg(5, 4, 10)],
+            10,
+            "bad segment at byte 5",
+        ),
+    ] {
+        assert_eq!(check_tiling(&segs, total), Err(why.into()), "{segs:?}");
+    }
+}
