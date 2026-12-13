@@ -369,20 +369,24 @@ async fn ordinary_html_file_remains_downloadable() {
 async fn drive_html_attachment_remains_downloadable() {
     const HTML: &[u8] =
         b"<!doctype html><html><title>User document</title>A Drive HTML attachment.</html>";
-    let fixture = Fixture::start(|_| {
-        Reply::html(HTML).header("Content-Disposition", "attachment; filename=notes.html")
-    })
-    .await;
-    let dir = tempfile::tempdir().unwrap();
-    let task = task(
-        fixture.url("drive.google.com", "/uc?export=download&id=html_file"),
-        dir.path(),
-    );
-    assert_eq!(
-        engine::run(task, fixture.ctx()).await.unwrap(),
-        Outcome::Completed
-    );
-    assert_eq!(std::fs::read(dir.path().join("notes.html")).unwrap(), HTML);
+    // A raw UTF-8 file name must not hide the attachment type.
+    for name in ["notes.html", "筆記.html"] {
+        let disposition = format!("attachment; filename=\"{name}\"");
+        let fixture =
+            Fixture::start(move |_| Reply::html(HTML).header("Content-Disposition", &disposition))
+                .await;
+        let dir = tempfile::tempdir().unwrap();
+        let task = task(
+            fixture.url("drive.google.com", "/uc?export=download&id=html_file"),
+            dir.path(),
+        );
+        assert_eq!(
+            engine::run(task, fixture.ctx()).await.unwrap(),
+            Outcome::Completed,
+            "{name}"
+        );
+        assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), HTML);
+    }
 }
 
 #[tokio::test]

@@ -78,9 +78,13 @@ pub(crate) fn is_html_page(response: &Response) -> bool {
     let attachment = response
         .headers()
         .get(CONTENT_DISPOSITION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(';').next())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("attachment"));
+        // A raw UTF-8 file name must not hide the disposition type.
+        .map(|v| crate::util::header_text(v.as_bytes()))
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("attachment"))
+        });
     html && !attachment
 }
 
