@@ -279,11 +279,37 @@ fn pick_rejects_untrusted_hosts_and_schemes() {
             "video_info": {"variants": [
                 {"bitrate": 9, "content_type": "video/mp4", "url": "https://example.com/v.mp4"},
                 {"bitrate": 8, "content_type": "video/mp4", "url": "https://eviltwimg.com/v.mp4"},
-                {"bitrate": 7, "content_type": "video/mp4", "url": "http://video.twimg.com/v.mp4"}
+                {"bitrate": 7, "content_type": "video/mp4", "url": "http://video.twimg.com/v.mp4"},
+                {"bitrate": 6, "content_type": "video/mp4", "url": "https://u@video.twimg.com/v.mp4"},
+                {"bitrate": 5, "content_type": "video/mp4",
+                 "url": "https://u:p@video.twimg.com/v.mp4"},
+                {"bitrate": 4, "content_type": "video/mp4",
+                 "url": "https://video.twimg.com:8443/v.mp4"}
             ]}
         }]
     });
     assert_eq!(pick(&json).unwrap_err(), "x: tweet has no video");
+}
+
+#[test]
+fn trusted_url_rules() {
+    let base = url("http://127.0.0.1:8080/");
+    for (raw, trusted) in [
+        ("https://video.twimg.com/v.mp4", true),
+        ("https://twimg.com/v.mp4", true),
+        // The default port is the same URL.
+        ("https://video.twimg.com:443/v.mp4", true),
+        ("https://video.twimg.com:8443/v.mp4", false),
+        ("https://u@video.twimg.com/v.mp4", false),
+        ("https://:p@video.twimg.com/v.mp4", false),
+        ("http://video.twimg.com/v.mp4", false),
+        ("https://video.twimg.com.evil.com/v.mp4", false),
+        ("http://127.0.0.1:8080/v.mp4", true),
+        ("http://u@127.0.0.1:8080/v.mp4", false),
+        ("http://127.0.0.1:8081/v.mp4", false),
+    ] {
+        assert_eq!(trusted_url(raw, Some(&base)).is_some(), trusted, "{raw}");
+    }
 }
 
 #[test]
@@ -485,7 +511,10 @@ fn card_rejects_untrusted_hosts_and_schemes() {
         {"bitrate": 9, "content_type": "video/mp4", "url": "https://example.com/1920x1080/v.mp4"},
         {"bitrate": 8, "content_type": "video/mp4", "url": "https://eviltwimg.com/v.mp4"},
         {"bitrate": 7, "content_type": "video/mp4", "url": "http://video.twimg.com/v.mp4"},
-        {"content_type": "application/x-mpegURL", "url": "https://example.com/p.m3u8"}
+        {"bitrate": 6, "content_type": "video/mp4", "url": "https://u:p@video.twimg.com/v.mp4"},
+        {"bitrate": 5, "content_type": "video/mp4", "url": "https://video.twimg.com:8443/v.mp4"},
+        {"content_type": "application/x-mpegURL", "url": "https://example.com/p.m3u8"},
+        {"content_type": "application/x-mpegURL", "url": "https://u@video.twimg.com/p.m3u8"}
     ]);
     let tweet = with_card(card_tweet(), card.to_string().into());
     assert_eq!(pick(&tweet).unwrap_err(), "x: tweet has no video");

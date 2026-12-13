@@ -80,35 +80,71 @@ impl Transfer {
         Ok(false)
     }
 
-    /// Download the first X variant that works, best first. A media fetch failure moves
-    /// on to the next variant; cancellation and local errors (disk space, an existing
-    /// file, the filesystem) end the download at once. All failing returns the last error.
+    /// Download the first X variant that works, best first. A transient failure (a
+    /// network error or HTTP 5xx) is retried on the same variant up to [`X_RETRIES`]
+    /// times; any other media failure, or a transient one that persists, moves on to the
+    /// next variant. Cancellation and local errors (disk space, an existing file, the
+    /// filesystem) end the download at once. All failing returns the last error.
     async fn x_variants(&self, variants: &[x::XVariant]) -> Result<(), String> {
         let mut variants = variants.iter().peekable();
         if let Some(first) = variants.peek() {
             self.log(&format!("X post video resolved ({} bit/s)", first.bitrate));
         }
         while let Some(variant) = variants.next() {
-            let error = match self.http(variant.url.clone()).await {
-                Ok(()) => return Ok(()),
-                Err(error) => error,
+            let Err(error) = self.x_variant(variant).await else {
+                return Ok(());
             };
             match variants.peek() {
-                Some(next) if !self.ctx.cancel.is_cancelled() && media_failure(&error) => {
+                Some(next)
+                    if !self.ctx.cancel.is_cancelled()
+                        && media_failure(&error) != Failure::Local =>
+                {
                     self.log(&format!(
                         "X: {} failed ({error}); trying {}",
                         variant.label, next.label
                     ));
-                    let mut task = self.task.lock().unwrap();
-                    task.total = None;
-                    if let Some(segment) = task.segments.first_mut() {
-                        segment.pos = 0;
-                    }
+                    self.restart_progress();
                 }
                 _ => return Err(error),
             }
         }
         Err("x: tweet has no video".into())
+    }
+
+    /// Download one X variant, retrying transient failures. The error is the one that
+    /// ended the attempts.
+    async fn x_variant(&self, variant: &x::XVariant) -> Result<(), String> {
+        let mut retries = 0;
+        loop {
+            let Err(error) = self.http(variant.url.clone()).await else {
+                return Ok(());
+            };
+            if retries >= X_RETRIES
+                || self.ctx.cancel.is_cancelled()
+                || media_failure(&error) != Failure::Transient
+            {
+                return Err(error);
+            }
+            retries += 1;
+            self.log(&format!(
+                "X: {} failed ({error}); retrying ({retries}/{X_RETRIES})",
+                variant.label
+            ));
+            self.restart_progress();
+            tokio::time::sleep(Duration::from_millis(500 * u64::from(retries))).await;
+            if self.ctx.cancel.is_cancelled() {
+                return Err(error);
+            }
+        }
+    }
+
+    /// Forget the total and progress of a failed attempt before the next one.
+    fn restart_progress(&self) {
+        let mut task = self.task.lock().unwrap();
+        task.total = None;
+        if let Some(segment) = task.segments.first_mut() {
+            segment.pos = 0;
+        }
     }
 
     /// Use a sanitized title as the payload file stem. Until publication, the task
@@ -400,11 +436,42 @@ impl Transfer {
     }
 }
 
-/// Whether `error` from [`Transfer::http`] is about the fetched media (HTTP status,
-/// network, body, not a media container), so another variant may still work.
-fn media_failure(error: &str) -> bool {
-    (error.starts_with("media ") && error != "media completion cancelled")
+/// Extra attempts of one X variant after a transient failure.
+const X_RETRIES: u32 = 2;
+
+/// What a failed [`Transfer::http`] says about the media variant it fetched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    /// The connection dropped or the server failed (HTTP 5xx): try the same URL again.
+    Transient,
+    /// The server refused the URL (HTTP 4xx) or sent something that is not media:
+    /// another variant may still work.
+    Media,
+    /// Cancellation or a local problem (disk space, an existing file, the filesystem):
+    /// no variant can fix it.
+    Local,
+}
+
+fn media_failure(error: &str) -> Failure {
+    if let Some(status) = error.strip_prefix("media HTTP ") {
+        return if status.starts_with('5') {
+            Failure::Transient
+        } else {
+            Failure::Media
+        };
+    }
+    if error.starts_with("media request failed")
+        || error.starts_with("media body:")
+        || error == "media response ended before its Content-Length"
+    {
+        Failure::Transient
+    } else if (error.starts_with("media ") && error != "media completion cancelled")
         || error == "response is not a recognized media container"
+    {
+        Failure::Media
+    } else {
+        Failure::Local
+    }
 }
 
 async fn close(mut file: tokio::fs::File, total: u64) -> Result<u64, String> {
