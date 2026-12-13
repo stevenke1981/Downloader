@@ -17,6 +17,7 @@
 - Importing a large queue checks, saves and starts downloads once instead of per entry.
 
 ### Fixed
+- **YouTube downloads work again.** The ANDROID and IOS clients now need a proof-of-origin token: googlevideo served only about the first minute of their streams and refused the rest. Streams now come from the VISIONOS, IOS_PRODUCER and ANDROID_VR clients, in that order. Video is the H.264 (up to 1080p) and AAC pair muxed in process; these clients do not offer the 360p muxed stream, and the download no longer needs it.
 - **Deleting an unfinished YouTube, X or other non-HTTP download together with its file no longer deletes an older file of the same name.** The list no longer opens that older file either, and the `failed` hook event does not name it.
 - A resumed download whose saved progress did not match the `.part` file, or a retry after the server stopped supporting ranges, could publish a damaged file. Progress is now checked against the file, and the download restarts when it does not fit.
 - Magnet links no longer stall for up to two minutes when a peer drops the first metadata connection.

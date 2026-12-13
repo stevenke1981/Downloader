@@ -141,7 +141,7 @@ fn ciphered_and_foreign_formats_are_skipped() {
     assert_eq!(choose(&p, true).unwrap(), Choice::Progressive(s));
     assert_eq!(
         no_stream(),
-        "YouTube: no fully downloadable stream (clients tried: ANDROID_VR, ANDROID, IOS)"
+        "YouTube: no fully downloadable stream (clients tried: VISIONOS, IOS_PRODUCER, ANDROID_VR)"
     );
     p["streamingData"]["formats"][0]["url"] = json!("https://evil.example/videoplayback");
     p["streamingData"]["hlsManifestUrl"] = json!("https://manifest.googlevideo.com/hls.m3u8");
@@ -239,14 +239,14 @@ fn unplayable(reason: &str) -> String {
 }
 
 #[tokio::test]
-async fn resolve_uses_android_vr_and_accepts_the_base_host() {
+async fn resolve_uses_visionos_and_accepts_the_base_host() {
     let fx = fixture(HashMap::new()).await;
     let mut p = typical();
     // Streams on the injected base host are accepted next to googlevideo.com.
     p["streamingData"]["adaptiveFormats"][0]["url"] =
         json!(format!("{}videoplayback?itag=137", fx.base));
     p["streamingData"]["adaptiveFormats"][2]["mimeType"] = json!("video/webm; codecs=\"vp9\"");
-    fx.replies.lock().unwrap().insert(28, (200, p.to_string()));
+    fx.replies.lock().unwrap().insert(101, (200, p.to_string()));
     let resolved = resolve(&reqwest::Client::new(), &fx.base, "dQw4w9WgXcQ", false)
         .await
         .unwrap();
@@ -267,18 +267,21 @@ async fn resolve_uses_android_vr_and_accepts_the_base_host() {
     assert_eq!(seen.len(), 1);
     let (head, body) = &seen[0];
     assert!(head.starts_with("post /youtubei/v1/player?prettyprint=false http/1.1"));
-    assert!(head.contains("x-youtube-client-version: 1.62.27"));
-    assert!(head.contains("user-agent: com.google.android.apps.youtube.vr.oculus/1.62.27"));
+    assert!(head.contains("x-youtube-client-name: 101"));
+    assert!(head.contains("x-youtube-client-version: 1.02"));
+    assert!(head.contains("user-agent: mozilla/5.0 (macintosh; intel mac os x 15_7_3)"));
     assert_eq!(body["videoId"], "dQw4w9WgXcQ");
     assert_eq!(body["contentCheckOk"], true);
     assert_eq!(body["racyCheckOk"], true);
     let c = &body["context"]["client"];
-    assert_eq!(c["clientName"], "ANDROID_VR");
-    assert_eq!(c["deviceMake"], "Oculus");
-    assert_eq!(c["deviceModel"], "Quest 3");
-    assert_eq!(c["androidSdkVersion"], 32);
-    assert_eq!(c["osName"], "Android");
-    assert_eq!(c["osVersion"], "12L");
+    assert_eq!(c["clientName"], "VISIONOS");
+    assert_eq!(c["clientVersion"], "1.02");
+    assert_eq!(c["deviceMake"], "Apple");
+    assert_eq!(c["deviceModel"], "RealityDevice17,1");
+    assert!(c.get("androidSdkVersion").is_none());
+    assert_eq!(c["osName"], "visionOS");
+    assert_eq!(c["osVersion"], "26.5.23O471");
+    assert_eq!(c["userAgent"], CLIENTS[0].user_agent);
     assert_eq!(c["hl"], "en");
     assert_eq!(c["gl"], "US");
 }
@@ -292,10 +295,10 @@ async fn resolve_falls_back_through_clients() {
     .to_string();
     let mut replies = HashMap::new();
     replies.insert(
-        28,
+        101,
         (200, unplayable("Sign in to confirm you are not a bot")),
     );
-    replies.insert(5, (200, hls));
+    replies.insert(28, (200, hls));
     let fx = fixture(replies).await;
     let client = reqwest::Client::new();
     let resolved = resolve(&client, &fx.base, "dQw4w9WgXcQ", false)
@@ -305,8 +308,8 @@ async fn resolve_falls_back_through_clients() {
         resolved.choice,
         Choice::Hls(Url::parse("https://manifest.googlevideo.com/api/hls.m3u8").unwrap())
     );
-    // ANDROID failed (HTTP 500 here); IOS answered with HLS.
-    assert_eq!(resolved.client, "IOS");
+    // IOS_PRODUCER failed (HTTP 500 here); ANDROID_VR answered with HLS.
+    assert_eq!(resolved.client, "ANDROID_VR");
     assert_eq!(resolved.user_agent, CLIENTS[2].user_agent);
     // Audio mode cannot use an HLS-only answer: every client is exhausted.
     let err = resolve(&client, &fx.base, "dQw4w9WgXcQ", true)
@@ -317,21 +320,25 @@ async fn resolve_falls_back_through_clients() {
         .iter()
         .map(|(_, b)| b["context"]["client"]["clientName"].to_string())
         .collect();
-    assert_eq!(names, ["\"ANDROID_VR\"", "\"ANDROID\"", "\"IOS\""]);
-    let seen = fx.seen.lock().unwrap();
-    assert_eq!(seen[4].1["context"]["client"]["androidSdkVersion"], 34);
-    assert_eq!(seen[4].1["context"]["client"]["clientVersion"], "20.10.38");
-    assert!(
-        seen[5].1["context"]["client"]
-            .get("androidSdkVersion")
-            .is_none()
+    assert_eq!(
+        names,
+        ["\"VISIONOS\"", "\"IOS_PRODUCER\"", "\"ANDROID_VR\""]
     );
+    let seen = fx.seen.lock().unwrap();
+    let producer = &seen[4].1["context"]["client"];
+    assert_eq!(producer["clientVersion"], "0.147.945");
+    assert_eq!(producer["deviceModel"], "iPhone16,2");
+    assert_eq!(producer["userAgent"], CLIENTS[1].user_agent);
+    assert!(producer.get("androidSdkVersion").is_none());
+    assert!(seen[4].0.contains("x-youtube-client-name: 92"));
+    assert_eq!(seen[5].1["context"]["client"]["androidSdkVersion"], 32);
+    assert_eq!(seen[5].1["context"]["client"]["clientVersion"], "1.62.27");
 }
 
 #[tokio::test]
 async fn resolve_reports_the_playability_reason() {
     let mut replies = HashMap::new();
-    for id in [28, 5, 3] {
+    for id in [101, 92, 28] {
         replies.insert(id, (200, unplayable("This video is private")));
     }
     let fx = fixture(replies).await;
@@ -352,8 +359,8 @@ async fn resolve_reports_the_playability_reason() {
 #[tokio::test]
 async fn resolve_rejects_oversized_and_failed_responses() {
     let mut replies = HashMap::new();
-    replies.insert(28, (200, " ".repeat(BODY_LIMIT + 1)));
-    replies.insert(5, (429, String::new()));
+    replies.insert(101, (200, " ".repeat(BODY_LIMIT + 1)));
+    replies.insert(92, (429, String::new()));
     let fx = fixture(replies).await;
     let err = resolve(&reqwest::Client::new(), &fx.base, "dQw4w9WgXcQ", false)
         .await
