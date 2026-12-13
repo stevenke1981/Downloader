@@ -118,10 +118,18 @@ async fn dlxctl_unicode_state_folder_and_target_dir() {
         "queue path {} lost the Unicode folder",
         paths[0].display()
     );
+    // The queue is saved after the add returns; wait for it before stopping the server.
+    let queue = state.join("downloads.json");
+    for _ in 0..100 {
+        if queue.is_file() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     let _ = serve.start_kill();
     let _ = serve.wait().await;
     assert!(
-        state.join("downloads.json").is_file(),
+        queue.is_file(),
         "the queue was not written under the Unicode state folder"
     );
 
