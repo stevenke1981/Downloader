@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-13
 
 ### Changed
 - An X post video falls back to the next lower resolution, and finally to the HLS stream, when a variant fails to download (for example HTTP 403 or 404). A dropped connection or a server error (HTTP 5xx) is first retried twice on the same resolution. The task log names each retry and fallback.

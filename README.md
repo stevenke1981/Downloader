@@ -12,16 +12,16 @@ Download-engine dependencies and OS integration boundaries: [Dependencies and mo
 
 ## Downloads
 
-**[最新版 v0.10.0 / Latest release](https://github.com/stevenke1981/Downloader/releases/tag/v0.10.0)**
+**[最新版 v0.11.0 / Latest release](https://github.com/stevenke1981/Downloader/releases/tag/v0.11.0)**
 
 | 平台 / Platform | 下載 / Download |
 | --- | --- |
-| Windows x64 | [安裝版 / Installer](https://github.com/stevenke1981/Downloader/releases/download/v0.10.0/downloader-setup-windows-x64.exe) · [免安裝版 / Portable ZIP](https://github.com/stevenke1981/Downloader/releases/download/v0.10.0/downloader-windows-x64.zip) |
-| macOS · Apple silicon / Intel | [Downloader.app ZIP](https://github.com/stevenke1981/Downloader/releases/download/v0.10.0/downloader-macos-universal-app.zip) · [通用版 / Universal tar.gz](https://github.com/stevenke1981/Downloader/releases/download/v0.10.0/downloader-macos-universal.tar.gz) |
-| Linux x64 | [Linux tar.gz](https://github.com/stevenke1981/Downloader/releases/download/v0.10.0/downloader-linux-x64.tar.gz) |
-| Chrome / Brave / Edge | [瀏覽器擴充功能 / Browser extension ZIP](https://github.com/stevenke1981/Downloader/releases/download/v0.10.0/downloader-browser-extension.zip) |
+| Windows x64 | [安裝版 / Installer](https://github.com/stevenke1981/Downloader/releases/download/v0.11.0/downloader-setup-windows-x64.exe) · [免安裝版 / Portable ZIP](https://github.com/stevenke1981/Downloader/releases/download/v0.11.0/downloader-windows-x64.zip) |
+| macOS · Apple silicon / Intel | [Downloader.app ZIP](https://github.com/stevenke1981/Downloader/releases/download/v0.11.0/downloader-macos-universal-app.zip) · [通用版 / Universal tar.gz](https://github.com/stevenke1981/Downloader/releases/download/v0.11.0/downloader-macos-universal.tar.gz) |
+| Linux x64 | [Linux tar.gz](https://github.com/stevenke1981/Downloader/releases/download/v0.11.0/downloader-linux-x64.tar.gz) |
+| Chrome / Brave / Edge | [瀏覽器擴充功能 / Browser extension ZIP](https://github.com/stevenke1981/Downloader/releases/download/v0.11.0/downloader-browser-extension.zip) |
 
-[SHA-256 校驗值 / Checksums](https://github.com/stevenke1981/Downloader/releases/download/v0.10.0/SHA256SUMS.txt) · [發行歷史 / Release history](https://github.com/stevenke1981/Downloader/releases) · [變更紀錄 / Changelog](CHANGELOG.md)
+[SHA-256 校驗值 / Checksums](https://github.com/stevenke1981/Downloader/releases/download/v0.11.0/SHA256SUMS.txt) · [發行歷史 / Release history](https://github.com/stevenke1981/Downloader/releases) · [變更紀錄 / Changelog](CHANGELOG.md)
 
 ![screenshot](docs/screenshot.png)
 
@@ -94,7 +94,7 @@ dlx https://example.com/file.iso -o ~/Downloads -c 16 --limit 5M --checksum <sha
 資料夾連結請在瀏覽器開啟後選取檔案下載；Downloader 不會遞迴列出資料夾。瀏覽器自行產生的 `blob:` ZIP 由瀏覽器下載。更新本機擴充功能檔案後，請在瀏覽器的擴充功能頁按「重新載入」。
 
 ### 內建 Rust 通訊協定
-**YouTube 與 X（0.9.0）**：Downloader 會將單支 YouTube 影片的 H.264（最高 1080p）與 AAC 合併成 MP4。0.10.0 起改用不需 proof-of-origin token 的 VISIONOS、IOS_PRODUCER、ANDROID_VR 用戶端，修正只下載到第一分鐘的 `http 403` 問題。使用 `dlx --audio` 或「音訊轉 MP3（YouTube）」下載 MP3。X（Twitter）貼文支援 MP4 和 HLS。下載清單會在取得影片或貼文標題後更新，並保留你指定的檔名。頻道、播放清單與個人頁不支援。詳見 [CLI 範例](docs/cli.md#youtube-and-x)。
+**YouTube 與 X（0.9.0）**：Downloader 會將單支 YouTube 影片的 H.264（最高 1080p）與 AAC 合併成 MP4。0.10.0 起改用不需 proof-of-origin token 的 VISIONOS、IOS_PRODUCER、ANDROID_VR 用戶端，修正只下載到第一分鐘的 `http 403` 問題。使用 `dlx --audio` 或「音訊轉 MP3（YouTube）」下載 MP3。X（Twitter）貼文支援 MP4 和 HLS；0.11.0 起也能下載廣告（promoted）貼文的影片，最高畫質下載失敗時會自動改抓較低解析度，最後才用 HLS。下載清單會在取得影片或貼文標題後更新，並保留你指定的檔名。頻道、播放清單與個人頁不支援。詳見 [CLI 範例](docs/cli.md#youtube-and-x)。
 
 FTP／目錄瀏覽、Metalink、BitTorrent／磁力連結、HLS、RTSP H.264／G.711 與 MMS-over-HTTP 均在程式內執行，不需要安裝 aria2、FFmpeg、yt-dlp 或 curl。`dlx --tools` 與工具視窗列出內建引擎。
 
@@ -161,7 +161,7 @@ Public single-file share links resolve their download confirmation page and use 
 Open folder links in the browser and select files to download; recursive folder listing is not supported. Browser-generated `blob:` ZIPs stay with the browser. Reload the extension in the browser after updating its local files.
 
 ### Built-in Rust protocols
-**YouTube and X (0.9.0)**: Downloader muxes H.264 (up to 1080p) and AAC from a single YouTube video into an MP4. It tries a 360p muxed stream if YouTube limits the HD streams. Use `dlx --audio` or **Audio as MP3 (YouTube)** to save an MP3. X (Twitter) post videos support MP4 and HLS. The download list updates when the video or post title is available and keeps any filename you entered. Channels, playlists and profiles are unsupported. See the [CLI examples](docs/cli.md#youtube-and-x).
+**YouTube and X (0.9.0)**: Downloader muxes H.264 (up to 1080p) and AAC from a single YouTube video into an MP4. It tries a 360p muxed stream if YouTube limits the HD streams. Use `dlx --audio` or **Audio as MP3 (YouTube)** to save an MP3. X (Twitter) post videos support MP4 and HLS. From 0.11.0, videos of promoted posts download too, and a failed resolution falls back to the next lower one and finally to HLS. The download list updates when the video or post title is available and keeps any filename you entered. Channels, playlists and profiles are unsupported. See the [CLI examples](docs/cli.md#youtube-and-x).
 
 FTP/listing, Metalink, BitTorrent/magnet, HLS, RTSP H.264/G.711 and MMS-over-HTTP run in process using Rust libraries. No aria2, FFmpeg, yt-dlp or curl installation is required. `dlx --tools` lists embedded engines. Add `.m3u8` directly; use `--video` for direct media/HLS exposed by a webpage. DRM and JavaScript signature deciphering are unsupported. RTSP writes H.264 Annex B or audio-only G.711 decoded to PCM16 WAV, without audio/video remuxing; legacy MMST is unsupported. See the [engine guide](docs/fdm-tools.zh-TW.md) for protocol limits.
 
