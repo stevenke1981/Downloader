@@ -147,6 +147,8 @@ impl TorrentSource {
         if let Some(bytes) = &descriptor {
             let torrent = librqbit::torrent_from_bytes(bytes)
                 .map_err(|e| format!("invalid torrent descriptor: {e}"))?;
+            check_layout(&torrent.info.data)
+                .map_err(|e| format!("invalid torrent descriptor: {e}"))?;
             if torrent.info.data.private {
                 local_discovery = true;
             }
@@ -169,4 +171,45 @@ impl TorrentSource {
             local_discovery,
         }))
     }
+}
+
+/// librqbit's block size; chunk indices are `u32`.
+const BLOCK: u64 = 16 * 1024;
+
+/// Reject piece layouts librqbit 9.0.1 cannot represent. Adding a torrent calls
+/// `Lengths::new`, which divides by the piece length and sums file lengths
+/// without overflow checks; the release build aborts on panic, so a crafted
+/// descriptor would end the whole process instead of failing one download.
+pub(super) fn check_layout<B: AsRef<[u8]>>(
+    info: &librqbit::TorrentMetaV1Info<B>,
+) -> Result<(), String> {
+    let piece_length = u64::from(info.piece_length);
+    if piece_length == 0 {
+        return Err("piece length is zero".into());
+    }
+    let total = match (info.length, &info.files) {
+        (Some(length), None) => length,
+        (None, Some(files)) => files
+            .iter()
+            .try_fold(0u64, |sum, file| sum.checked_add(file.length))
+            .ok_or("total file length exceeds 64 bits")?,
+        _ => return Err("info needs either a length or a file list".into()),
+    };
+    if total == 0 {
+        return Err("torrent contains no data".into());
+    }
+    let pieces = total.div_ceil(piece_length);
+    let hashes = info.pieces.as_ref().len();
+    if hashes % 20 != 0 || hashes as u64 / 20 != pieces {
+        return Err(format!(
+            "{hashes} bytes of piece hashes do not match {pieces} pieces of {piece_length} bytes"
+        ));
+    }
+    // `pieces` now equals the (in-memory) hash count, so these products fit.
+    let last = total - (pieces - 1) * piece_length;
+    let blocks = (pieces - 1) * piece_length.div_ceil(BLOCK) + last.div_ceil(BLOCK);
+    if blocks > u64::from(u32::MAX) {
+        return Err("torrent has more blocks than the engine supports".into());
+    }
+    Ok(())
 }
