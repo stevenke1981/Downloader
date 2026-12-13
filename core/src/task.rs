@@ -196,11 +196,17 @@ impl Task {
             self.file_name.clone()
         }
     }
+    /// `file_name` as one path component, so a name from a server, the remote API, an import or
+    /// a saved queue (`../x`, `C:\x`) never leads outside `dir`. `sanitize` is idempotent, so a
+    /// name the downloader chose itself is unchanged.
+    pub fn safe_name(&self) -> String {
+        crate::util::sanitize(&self.file_name)
+    }
     pub fn final_path(&self) -> PathBuf {
-        self.dir.join(&self.file_name)
+        self.dir.join(self.safe_name())
     }
     pub fn part_path(&self) -> PathBuf {
-        self.dir.join(format!("{}.part", self.file_name))
+        self.dir.join(format!("{}.part", self.safe_name()))
     }
 }
 

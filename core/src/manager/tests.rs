@@ -309,3 +309,139 @@ fn error_after_cancel_keeps_a_paused_or_queued_task() {
         assert_eq!(t.error.as_deref(), Some("connection reset"));
     }
 }
+
+/// A downloads.json anyone could have edited: names with `..` or an absolute path, and tasks
+/// with an empty or missing folder, all stay inside the configured download folder.
+#[test]
+fn loaded_tasks_stay_inside_the_download_folder() {
+    let state = tempfile::tempdir().unwrap();
+    let download = state.path().join("downloads");
+    std::fs::write(
+        state.path().join("settings.json"),
+        serde_json::json!({
+            "download_dir": download,
+            "category_folders": false,
+            "folder_rules": [],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let names = [
+        "../evil.bin",
+        "..\\..\\evil.bin",
+        "C:\\Windows\\evil.bin",
+        "/etc/evil.bin",
+        "sub/../../evil.bin",
+        "report (1).pdf",
+    ];
+    let mut saved = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let task = Task {
+            id: i as u64 + 1,
+            url: format!("https://example.invalid/{i}"),
+            dir: download.clone(),
+            file_name: (*name).into(),
+            status: Status::Paused,
+            ..Default::default()
+        };
+        saved.push(serde_json::to_value(&task).unwrap());
+    }
+    for (id, dir) in [(10, Some("")), (11, None)] {
+        let task = Task {
+            id,
+            url: format!("https://example.invalid/{id}"),
+            file_name: "../../evil.bin".into(),
+            status: Status::Completed,
+            ..Default::default()
+        };
+        let mut value = serde_json::to_value(&task).unwrap();
+        let object = value.as_object_mut().unwrap();
+        match dir {
+            Some(dir) => object.insert("dir".into(), dir.into()),
+            None => object.remove("dir"),
+        };
+        saved.push(value);
+    }
+    std::fs::write(
+        state.path().join("downloads.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let manager = Manager::new(state.path());
+    let tasks: Vec<Task> = manager
+        .inner
+        .entries
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|e| e.task.lock().unwrap().clone())
+        .collect();
+    assert_eq!(tasks.len(), names.len() + 2);
+    for t in &tasks {
+        assert_eq!(t.dir, download, "#{} keeps the download folder", t.id);
+        assert!(
+            !t.file_name.contains(['/', '\\', ':']) && !t.file_name.starts_with('.'),
+            "#{} name {:?} is one component",
+            t.id,
+            t.file_name
+        );
+        for path in [t.final_path(), t.part_path()] {
+            assert_eq!(path.parent(), Some(download.as_path()), "{path:?}");
+        }
+    }
+    // A name the downloader chose itself is unchanged.
+    let report = tasks.iter().find(|t| t.id == 6).unwrap();
+    assert_eq!(report.file_name, "report (1).pdf");
+    assert_eq!(report.final_path(), download.join("report (1).pdf"));
+    for s in manager.snapshots() {
+        assert!(s.path.starts_with(&download), "{:?}", s.path);
+    }
+    manager.shutdown();
+}
+
+#[test]
+fn add_with_an_empty_folder_uses_the_download_folder() {
+    let state = tempfile::tempdir().unwrap();
+    let manager = Manager::new(state.path());
+    let id = manager
+        .try_add(NewDownload {
+            url: "https://example.invalid/file.bin".into(),
+            dir: Some(std::path::PathBuf::new()),
+            start: false,
+            ..Default::default()
+        })
+        .unwrap();
+    let want = manager
+        .settings()
+        .folder_for_name("file.bin", crate::category::Category::from_name("file.bin"));
+    let dir = manager
+        .with(id, |e| e.task.lock().unwrap().dir.clone())
+        .unwrap();
+    assert!(!dir.as_os_str().is_empty());
+    assert_eq!(dir, want);
+    manager.shutdown();
+}
+
+#[test]
+fn referer_with_line_breaks_is_refused() {
+    let state = tempfile::tempdir().unwrap();
+    let manager = Manager::new(state.path());
+    let add = |referer: &str| {
+        manager.try_add(NewDownload {
+            url: "https://example.invalid/file.bin".into(),
+            dir: Some(state.path().to_path_buf()),
+            referer: Some(referer.into()),
+            start: false,
+            ..Default::default()
+        })
+    };
+    for bad in [
+        "https://example.invalid/\r\nX-Injected: 1",
+        "https://example.invalid/\nX",
+        "https://example.invalid/\rX",
+    ] {
+        assert_eq!(add(bad).unwrap_err(), "invalid referer", "{bad:?}");
+    }
+    assert!(add("https://example.invalid/page").is_ok());
+    manager.shutdown();
+}
