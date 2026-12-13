@@ -215,7 +215,11 @@ impl Transfer {
             let total = response.content_length();
             let mut prefix = Vec::new();
             while prefix.len() < 512 {
-                let Some(chunk) = response.chunk().await.map_err(net)? else {
+                let Some(chunk) = response
+                    .chunk()
+                    .await
+                    .map_err(|e| format!("media body: {}", net(e)))?
+                else {
                     break;
                 };
                 self.limit(chunk.len()).await;
@@ -234,7 +238,11 @@ impl Transfer {
                 if total.is_some_and(|n| n > DOCUMENT_LIMIT as u64) {
                     return Err("media document exceeds 4 MiB".into());
                 }
-                while let Some(chunk) = response.chunk().await.map_err(net)? {
+                while let Some(chunk) = response
+                    .chunk()
+                    .await
+                    .map_err(|e| format!("media body: {}", net(e)))?
+                {
                     self.limit(chunk.len()).await;
                     if prefix.len().saturating_add(chunk.len()) > DOCUMENT_LIMIT {
                         return Err("media document exceeds 4 MiB".into());

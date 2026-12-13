@@ -1,7 +1,8 @@
 //! x.com / twitter.com status video resolver.
 //!
 //! Resolves a status URL through the public syndication endpoint (JSON, no login) to
-//! direct `video/mp4` URLs on `twimg.com`. Pure helpers are offline-testable; `resolve`
+//! direct `video/mp4` URLs on `twimg.com`, from the post's `mediaDetails` or, for
+//! promoted posts, its unified card. Pure helpers are offline-testable; `resolve`
 //! performs the single HTTP request.
 
 use serde_json::Value;
@@ -14,13 +15,23 @@ const NO_VIDEO: &str = "x: tweet has no video";
 const MAX_BODY: usize = 4 * 1024 * 1024;
 const TITLE_CHARS: usize = 80;
 
-/// A resolved direct video. `bitrate` is 0 when the variant omits it. When a post has
-/// no mp4 variant, `url` is its HLS playlist (`application/x-mpegURL`).
+/// A resolved post video: every usable variant of one media item, best first.
 #[derive(Debug, Clone)]
 pub(crate) struct XVideo {
-    pub url: reqwest::Url,
     pub title: Option<String>,
+    /// Never empty: mp4 variants by bitrate, highest first, then the HLS playlist.
+    pub variants: Vec<XVariant>,
+}
+
+/// One downloadable form of a video. `bitrate` is 0 when the variant omits it (and for
+/// the HLS playlist, `application/x-mpegURL`).
+#[derive(Debug, Clone)]
+pub(crate) struct XVariant {
+    pub url: reqwest::Url,
     pub bitrate: u64,
+    /// `1080p` from a `/1920x1080/` path segment (the shorter side), `HLS` for the
+    /// playlist, else the bitrate.
+    pub label: String,
 }
 
 const HOSTS: [&str; 6] = [
@@ -150,7 +161,7 @@ fn exponent(value: f64) -> i32 {
     ((value.to_bits() >> 52) & 0x7ff) as i32 - 1075
 }
 
-/// Fetch the syndication JSON for a status id and return its best mp4 variant.
+/// Fetch the syndication JSON for a status id and return its video variants.
 pub(crate) async fn resolve(
     client: &reqwest::Client,
     base: &reqwest::Url,
@@ -194,7 +205,8 @@ pub(crate) async fn resolve(
     pick_in(&json, Some(base))
 }
 
-/// Highest-bitrate `video/mp4` variant of the tweet's first video, else of its quoted tweet.
+/// Variants of the first video in the tweet's `mediaDetails`, else in its unified card,
+/// else the same for its quoted tweet.
 #[cfg(test)]
 pub(crate) fn pick(json: &Value) -> Result<XVideo, String> {
     pick_in(json, None)
@@ -214,62 +226,150 @@ fn pick_in(json: &Value, base: Option<&reqwest::Url>) -> Result<XVideo, String> 
     let quoted = json.get("quoted_tweet").filter(|q| q.is_object());
     std::iter::once(json)
         .chain(quoted)
-        .find_map(|tweet| best_mp4(tweet, base))
+        .find_map(|tweet| {
+            let variants = video_in(tweet, base)?;
+            Some(XVideo {
+                title: title_of(tweet),
+                variants,
+            })
+        })
         .ok_or_else(|| NO_VIDEO.to_string())
 }
 
-fn best_mp4(tweet: &Value, base: Option<&reqwest::Url>) -> Option<XVideo> {
-    let media = tweet.get("mediaDetails")?.as_array()?;
-    for item in media {
-        let variants = item
-            .pointer("/video_info/variants")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten();
-        let mut best: Option<(u64, reqwest::Url)> = None;
-        let mut playlist = None;
-        for variant in variants {
-            let Some(url) = variant
-                .get("url")
-                .and_then(Value::as_str)
-                .and_then(|raw| trusted_url(raw, base))
-            else {
-                continue;
-            };
-            match variant.get("content_type").and_then(Value::as_str) {
-                Some("video/mp4") => {}
-                Some("application/x-mpegURL") => {
-                    playlist.get_or_insert(url);
-                    continue;
-                }
-                _ => continue,
-            }
-            let bitrate = variant.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
-            if best.as_ref().is_none_or(|(b, _)| bitrate > *b) {
-                best = Some((bitrate, url));
-            }
-        }
-        if let Some((bitrate, url)) = best.or_else(|| playlist.map(|url| (0, url))) {
-            return Some(XVideo {
-                url,
-                title: title_of(tweet),
-                bitrate,
-            });
-        }
+/// Variants of the tweet's first video: `mediaDetails` first, then the media of its
+/// unified card (promoted posts carry their video only there).
+fn video_in(tweet: &Value, base: Option<&reqwest::Url>) -> Option<Vec<XVariant>> {
+    let details = tweet.get("mediaDetails").and_then(Value::as_array);
+    if let Some(found) = details
+        .into_iter()
+        .flatten()
+        .find_map(|item| variants_of(item, base))
+    {
+        return Some(found);
     }
-    None
+    let card = unified_card(tweet)?;
+    card_media(&card)
+        .into_iter()
+        .find_map(|item| variants_of(item, base))
 }
 
-/// HTTPS URLs on `twimg.com` or one of its subdomains, or on the `base` origin.
+/// The unified card, a JSON document stored as a string in
+/// `card.binding_values.unified_card.string_value`. `None` when absent or not JSON.
+fn unified_card(tweet: &Value) -> Option<Value> {
+    let raw = tweet
+        .pointer("/card/binding_values/unified_card/string_value")?
+        .as_str()?;
+    serde_json::from_str(raw).ok()
+}
+
+/// The card's `media_entities` in `components` order (a component object of type
+/// `media` names its media key in `data.id`), then the remaining entities in map order.
+fn card_media(card: &Value) -> Vec<&Value> {
+    let Some(entities) = card.get("media_entities").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let objects = card.get("component_objects");
+    let mut keys: Vec<&str> = card
+        .get("components")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|name| objects?.get(name))
+        .filter(|object| object.get("type").and_then(Value::as_str) == Some("media"))
+        .filter_map(|object| object.pointer("/data/id").and_then(Value::as_str))
+        .collect();
+    for key in entities.keys() {
+        if !keys.contains(&key.as_str()) {
+            keys.push(key);
+        }
+    }
+    keys.iter().filter_map(|key| entities.get(*key)).collect()
+}
+
+/// Trusted variants of one media item: mp4 by bitrate, highest first (a missing
+/// bitrate counts as 0), then the first HLS playlist. `None` when there is none.
+fn variants_of(item: &Value, base: Option<&reqwest::Url>) -> Option<Vec<XVariant>> {
+    let variants = item
+        .pointer("/video_info/variants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let mut mp4: Vec<(u64, reqwest::Url)> = Vec::new();
+    let mut playlist = None;
+    for variant in variants {
+        let Some(url) = variant
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(|raw| trusted_url(raw, base))
+        else {
+            continue;
+        };
+        match variant.get("content_type").and_then(Value::as_str) {
+            Some("video/mp4") => {
+                let bitrate = variant.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
+                if !mp4.iter().any(|(_, u)| *u == url) {
+                    mp4.push((bitrate, url));
+                }
+            }
+            Some("application/x-mpegURL") => {
+                playlist.get_or_insert(url);
+            }
+            _ => {}
+        }
+    }
+    // Stable: equal bitrates keep the response's order.
+    mp4.sort_by_key(|(bitrate, _)| std::cmp::Reverse(*bitrate));
+    let mut out: Vec<XVariant> = mp4
+        .into_iter()
+        .map(|(bitrate, url)| XVariant {
+            label: label(&url, bitrate),
+            url,
+            bitrate,
+        })
+        .collect();
+    out.extend(playlist.map(|url| XVariant {
+        url,
+        bitrate: 0,
+        label: "HLS".into(),
+    }));
+    (!out.is_empty()).then_some(out)
+}
+
+/// `720p` for a `/1280x720/` or `/720x1280/` path segment, else the bitrate.
+fn label(url: &reqwest::Url, bitrate: u64) -> String {
+    let size = url
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .find_map(|segment| {
+            let (w, h) = segment.split_once('x')?;
+            if !(is_digits(w) && is_digits(h)) {
+                return None;
+            }
+            Some(w.parse::<u64>().ok()?.min(h.parse::<u64>().ok()?))
+        });
+    match size {
+        Some(lines) => format!("{lines}p"),
+        None if bitrate > 0 => format!("{} kbit/s", bitrate / 1000),
+        None => "mp4".into(),
+    }
+}
+
+/// HTTPS URLs on `twimg.com` or one of its subdomains on the default port, or on the
+/// `base` origin. URLs with user info are never trusted.
 fn trusted_url(raw: &str, base: Option<&reqwest::Url>) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(raw).ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
     if base.is_some_and(|b| b.origin() == url.origin()) {
         return Some(url);
     }
     let trusted_host = url
         .host_str()
         .is_some_and(|h| h == "twimg.com" || h.ends_with(".twimg.com"));
-    (url.scheme() == "https" && trusted_host).then_some(url)
+    (url.scheme() == "https" && url.port().is_none() && trusted_host).then_some(url)
 }
 
 /// First line of the tweet text without trailing t.co links, at most 80 characters.

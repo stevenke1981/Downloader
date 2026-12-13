@@ -142,12 +142,43 @@ fn fixture_tweet() -> Value {
     })
 }
 
+fn labels(video: &XVideo) -> Vec<&str> {
+    video.variants.iter().map(|v| v.label.as_str()).collect()
+}
+
 #[test]
 fn pick_chooses_highest_bitrate_mp4() {
     let video = pick(&fixture_tweet()).unwrap();
-    assert_eq!(video.bitrate, 2_176_000);
-    assert!(video.url.as_str().contains("720x1280/b.mp4"));
+    let best = &video.variants[0];
+    assert_eq!(best.bitrate, 2_176_000);
+    assert!(best.url.as_str().contains("720x1280/b.mp4"));
     assert_eq!(video.title.as_deref(), Some("Look at this"));
+}
+
+#[test]
+fn pick_lists_every_variant_best_first_with_the_playlist_last() {
+    let video = pick(&fixture_tweet()).unwrap();
+    // Vertical sizes are labelled by their shorter side.
+    assert_eq!(labels(&video), ["720p", "480p", "320p", "HLS"]);
+    let bitrates: Vec<u64> = video.variants.iter().map(|v| v.bitrate).collect();
+    assert_eq!(bitrates, [2_176_000, 832_000, 320_000, 0]);
+    assert!(video.variants[3].url.as_str().ends_with("playlist.m3u8"));
+}
+
+#[test]
+fn variants_without_a_size_or_bitrate_are_ordered_last() {
+    let json = json!({
+        "text": "t",
+        "mediaDetails": [{"video_info": {"variants": [
+            {"content_type": "video/mp4", "url": "https://video.twimg.com/a/plain.mp4"},
+            {"bitrate": 632000, "content_type": "video/mp4",
+             "url": "https://video.twimg.com/a/other.mp4"},
+            {"bitrate": 950000, "content_type": "video/mp4",
+             "url": "https://video.twimg.com/a/vid/1080x1920/v.mp4"}
+        ]}}]
+    });
+    let video = pick(&json).unwrap();
+    assert_eq!(labels(&video), ["1080p", "632 kbit/s", "mp4"]);
 }
 
 #[test]
@@ -165,7 +196,8 @@ fn pick_accepts_animated_gif_with_missing_bitrate() {
         }]
     });
     let video = pick(&json).unwrap();
-    assert_eq!(video.bitrate, 0);
+    assert_eq!(video.variants.len(), 1);
+    assert_eq!(video.variants[0].bitrate, 0);
     assert_eq!(video.title.as_deref(), Some("x-gifer"));
 }
 
@@ -190,7 +222,7 @@ fn pick_falls_back_to_quoted_tweet() {
         }
     });
     let video = pick(&json).unwrap();
-    assert!(video.url.as_str().ends_with("/inner.mp4"));
+    assert!(video.variants[0].url.as_str().ends_with("/inner.mp4"));
     assert_eq!(video.title.as_deref(), Some("The inner clip"));
 }
 
@@ -218,11 +250,13 @@ fn pick_falls_back_to_the_hls_playlist() {
         }]
     });
     let video = pick(&json).unwrap();
+    assert_eq!(video.variants.len(), 1);
     assert_eq!(
-        video.url.as_str(),
+        video.variants[0].url.as_str(),
         "https://video.twimg.com/1/pl/playlist.m3u8"
     );
-    assert_eq!(video.bitrate, 0);
+    assert_eq!(video.variants[0].bitrate, 0);
+    assert_eq!(video.variants[0].label, "HLS");
 }
 
 #[test]
@@ -245,11 +279,37 @@ fn pick_rejects_untrusted_hosts_and_schemes() {
             "video_info": {"variants": [
                 {"bitrate": 9, "content_type": "video/mp4", "url": "https://example.com/v.mp4"},
                 {"bitrate": 8, "content_type": "video/mp4", "url": "https://eviltwimg.com/v.mp4"},
-                {"bitrate": 7, "content_type": "video/mp4", "url": "http://video.twimg.com/v.mp4"}
+                {"bitrate": 7, "content_type": "video/mp4", "url": "http://video.twimg.com/v.mp4"},
+                {"bitrate": 6, "content_type": "video/mp4", "url": "https://u@video.twimg.com/v.mp4"},
+                {"bitrate": 5, "content_type": "video/mp4",
+                 "url": "https://u:p@video.twimg.com/v.mp4"},
+                {"bitrate": 4, "content_type": "video/mp4",
+                 "url": "https://video.twimg.com:8443/v.mp4"}
             ]}
         }]
     });
     assert_eq!(pick(&json).unwrap_err(), "x: tweet has no video");
+}
+
+#[test]
+fn trusted_url_rules() {
+    let base = url("http://127.0.0.1:8080/");
+    for (raw, trusted) in [
+        ("https://video.twimg.com/v.mp4", true),
+        ("https://twimg.com/v.mp4", true),
+        // The default port is the same URL.
+        ("https://video.twimg.com:443/v.mp4", true),
+        ("https://video.twimg.com:8443/v.mp4", false),
+        ("https://u@video.twimg.com/v.mp4", false),
+        ("https://:p@video.twimg.com/v.mp4", false),
+        ("http://video.twimg.com/v.mp4", false),
+        ("https://video.twimg.com.evil.com/v.mp4", false),
+        ("http://127.0.0.1:8080/v.mp4", true),
+        ("http://u@127.0.0.1:8080/v.mp4", false),
+        ("http://127.0.0.1:8081/v.mp4", false),
+    ] {
+        assert_eq!(trusted_url(raw, Some(&base)).is_some(), trusted, "{raw}");
+    }
 }
 
 #[test]
@@ -296,5 +356,181 @@ async fn resolve_sends_token_and_parses_response() {
     assert!(line.starts_with("GET /tweet-result?"), "{line}");
     assert!(line.contains("id=1234567890123456789"), "{line}");
     assert!(line.contains("token="), "{line}");
-    assert_eq!(video.bitrate, 2_176_000);
+    assert_eq!(video.variants[0].bitrate, 2_176_000);
+}
+
+/// A promoted post as the syndication endpoint returns it (trimmed from a real
+/// response): no `mediaDetails`, the video only in the unified card, whose JSON is a
+/// string.
+fn card_tweet() -> Value {
+    let card = json!({
+        "type": "video_website",
+        "component_objects": {
+            "details_1": {"type": "details", "data": {
+                "subtitle": {"content": "hyper3d.ai", "is_rtl": false},
+                "destination": "browser_with_docked_media_1"
+            }},
+            "media_1": {"type": "media", "data": {
+                "id": "13_2119791624872189952",
+                "destination": "browser_with_docked_media_1"
+            }}
+        },
+        "components": ["media_1", "details_1"],
+        "media_entities": {
+            "13_2119791624872189952": {
+                "id_str": "2119791624872189952",
+                "media_url_https": "https://pbs.twimg.com/amplify_video_thumb/2119791624872189952/img/leFYYIHMJZOvq_e4.jpg",
+                "type": "video",
+                "original_info": {"width": 1920, "height": 1080},
+                "video_info": {
+                    "aspect_ratio": [16, 9],
+                    "duration_millis": 26333,
+                    "variants": [
+                        {"bitrate": 256000, "content_type": "video/mp4",
+                         "url": "https://video.twimg.com/amplify_video/2119791624872189952/vid/avc1/480x270/Af0ADz5sIGuvLR6X.mp4"},
+                        {"bitrate": 10368000, "content_type": "video/mp4",
+                         "url": "https://video.twimg.com/amplify_video/2119791624872189952/vid/avc1/1920x1080/U5lmsRTulgqwPWGk.mp4"},
+                        {"content_type": "application/x-mpegURL",
+                         "url": "https://video.twimg.com/amplify_video/2119791624872189952/pl/yWwQUSWk2YyJCYKL.m3u8?v=cfc"},
+                        {"bitrate": 832000, "content_type": "video/mp4",
+                         "url": "https://video.twimg.com/amplify_video/2119791624872189952/vid/avc1/640x360/tpLC0Pqs-5QkOjyr.mp4"},
+                        {"bitrate": 2176000, "content_type": "video/mp4",
+                         "url": "https://video.twimg.com/amplify_video/2119791624872189952/vid/avc1/1280x720/xr0U3XQ7kITyzwNm.mp4"}
+                    ]
+                },
+                "media_key": "13_2119791624872189952"
+            }
+        }
+    });
+    json!({
+        "__typename": "Tweet",
+        "text": "\u{1F680} Introducing HYPER3D Rigging.\n\nRigging, now prompt-editable.",
+        "user": {"screen_name": "DeemosTech"},
+        "card": {
+            "name": "unified_card",
+            "url": "card://2120192212990566403",
+            "binding_values": {
+                "unified_card": {"type": "STRING", "string_value": card.to_string()},
+                "card_url": {"scribe_key": "card_url", "type": "STRING",
+                             "string_value": "https://twitter.com"}
+            }
+        }
+    })
+}
+
+#[test]
+fn pick_finds_the_video_of_a_promoted_posts_unified_card() {
+    let video = pick(&card_tweet()).unwrap();
+    assert_eq!(labels(&video), ["1080p", "720p", "360p", "270p", "HLS"]);
+    let best = &video.variants[0];
+    assert_eq!(best.bitrate, 10_368_000);
+    assert!(
+        best.url
+            .as_str()
+            .ends_with("/1920x1080/U5lmsRTulgqwPWGk.mp4")
+    );
+    assert!(video.variants[4].url.as_str().ends_with(".m3u8?v=cfc"));
+    assert_eq!(
+        video.title.as_deref(),
+        Some("\u{1F680} Introducing HYPER3D Rigging.")
+    );
+}
+
+/// Replace the card JSON string of `tweet`.
+fn with_card(mut tweet: Value, card: Value) -> Value {
+    tweet["card"]["binding_values"]["unified_card"]["string_value"] = card;
+    tweet
+}
+
+fn card_json(tweet: &Value) -> Value {
+    let raw = tweet["card"]["binding_values"]["unified_card"]["string_value"]
+        .as_str()
+        .unwrap();
+    serde_json::from_str(raw).unwrap()
+}
+
+#[test]
+fn card_media_follow_the_components_order() {
+    let mut card = card_json(&card_tweet());
+    let video = |name: &str| {
+        json!({"type": "video", "video_info": {"variants": [
+            {"bitrate": 1, "content_type": "video/mp4",
+             "url": format!("https://video.twimg.com/{name}.mp4")}
+        ]}})
+    };
+    // Map order would pick `13_1`; the only media component names `13_2`.
+    card["media_entities"] = json!({"13_1": video("first"), "13_2": video("second")});
+    card["component_objects"]["media_1"]["data"]["id"] = json!("13_2");
+    let tweet = with_card(card_tweet(), card.to_string().into());
+    let video = pick(&tweet).unwrap();
+    assert!(video.variants[0].url.as_str().ends_with("/second.mp4"));
+    // Without a media component, map order applies.
+    card["components"] = json!(["details_1"]);
+    let tweet = with_card(card_tweet(), card.to_string().into());
+    assert!(
+        pick(&tweet).unwrap().variants[0]
+            .url
+            .as_str()
+            .ends_with("/first.mp4")
+    );
+}
+
+#[test]
+fn media_details_come_before_the_card_and_the_quoted_tweet() {
+    let mut tweet = card_tweet();
+    tweet["mediaDetails"] = fixture_tweet()["mediaDetails"].clone();
+    tweet["quoted_tweet"] = fixture_tweet();
+    let video = pick(&tweet).unwrap();
+    assert_eq!(video.variants[0].bitrate, 2_176_000);
+    // The tweet's own card comes before the quoted tweet's media.
+    tweet.as_object_mut().unwrap().remove("mediaDetails");
+    let video = pick(&tweet).unwrap();
+    assert_eq!(video.variants[0].label, "1080p");
+}
+
+#[test]
+fn pick_finds_the_card_of_a_quoted_tweet() {
+    let json = json!({
+        "__typename": "Tweet",
+        "text": "Look at this ad",
+        "mediaDetails": [{"type": "photo"}],
+        "quoted_tweet": card_tweet()
+    });
+    let video = pick(&json).unwrap();
+    assert_eq!(video.variants[0].label, "1080p");
+    assert_eq!(
+        video.title.as_deref(),
+        Some("\u{1F680} Introducing HYPER3D Rigging.")
+    );
+}
+
+#[test]
+fn card_rejects_untrusted_hosts_and_schemes() {
+    let mut card = card_json(&card_tweet());
+    card["media_entities"]["13_2119791624872189952"]["video_info"]["variants"] = json!([
+        {"bitrate": 9, "content_type": "video/mp4", "url": "https://example.com/1920x1080/v.mp4"},
+        {"bitrate": 8, "content_type": "video/mp4", "url": "https://eviltwimg.com/v.mp4"},
+        {"bitrate": 7, "content_type": "video/mp4", "url": "http://video.twimg.com/v.mp4"},
+        {"bitrate": 6, "content_type": "video/mp4", "url": "https://u:p@video.twimg.com/v.mp4"},
+        {"bitrate": 5, "content_type": "video/mp4", "url": "https://video.twimg.com:8443/v.mp4"},
+        {"content_type": "application/x-mpegURL", "url": "https://example.com/p.m3u8"},
+        {"content_type": "application/x-mpegURL", "url": "https://u@video.twimg.com/p.m3u8"}
+    ]);
+    let tweet = with_card(card_tweet(), card.to_string().into());
+    assert_eq!(pick(&tweet).unwrap_err(), "x: tweet has no video");
+}
+
+#[test]
+fn an_invalid_card_means_no_video() {
+    for card in [
+        json!("{not json"),
+        json!(""),
+        json!(42),
+        json!("[]"),
+        json!("{\"media_entities\": []}"),
+        json!("{\"media_entities\": {\"k\": {\"type\": \"photo\"}}, \"components\": 5}"),
+    ] {
+        let tweet = with_card(card_tweet(), card.clone());
+        assert_eq!(pick(&tweet).unwrap_err(), "x: tweet has no video", "{card}");
+    }
 }

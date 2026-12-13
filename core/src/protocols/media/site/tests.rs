@@ -207,7 +207,11 @@ async fn start(server: &Server, url: &str, kind: DownloadKind) -> Run {
 }
 
 async fn start_task(server: &Server, task: Task) -> Run {
-    let stage = tempfile::tempdir().unwrap();
+    start_in(server, task, tempfile::tempdir().unwrap()).await
+}
+
+/// [`start_task`] in a prepared stage directory.
+async fn start_in(server: &Server, task: Task, stage: tempfile::TempDir) -> Run {
     let task = Arc::new(Mutex::new(task));
     let client = reqwest::Client::builder()
         .no_proxy()
@@ -516,74 +520,6 @@ async fn youtube_reports_when_no_stream_is_fully_downloadable() {
     );
 }
 
-#[tokio::test]
-async fn x_post_video_is_downloaded_and_named() {
-    let server = server().await;
-    let clip = [&[0, 0, 0, 12][..], b"ftypmp42", &[0; 4], b"x video bytes"].concat();
-    let tweet = json!({
-        "__typename": "Tweet",
-        "text": "Hello world https://t.co/abc",
-        "mediaDetails": [{
-            "type": "video",
-            "video_info": { "variants": [
-                { "content_type": "video/mp4", "bitrate": 832000, "url": server.url("/x.mp4") },
-            ]},
-        }],
-    });
-    server.route("/tweet-result", tweet.to_string(), 0);
-    server.route("/x.mp4", clip.clone(), 0);
-    let run = start(
-        &server,
-        "https://x.com/someone/status/1234567890123456789",
-        DownloadKind::Auto,
-    )
-    .await;
-    run.result.as_ref().unwrap();
-    assert_eq!(run.payload(), [("Hello world.mp4".to_string(), clip)]);
-    // Set by the adapter before publication, so the list shows the title while
-    // downloading instead of the URL's last segment.
-    let task = run.task.lock().unwrap();
-    assert_eq!(task.file_name, "Hello world.mp4");
-    assert_eq!(task.category, crate::category::Category::Video);
-    drop(task);
-    let seen = server.seen.lock().unwrap();
-    assert!(
-        seen[0]
-            .0
-            .starts_with("GET /tweet-result?id=1234567890123456789")
-    );
-}
-
-#[tokio::test]
-async fn site_title_does_not_replace_a_chosen_name() {
-    let server = server().await;
-    let clip = [&[0, 0, 0, 12][..], b"ftypmp42", &[0; 4], b"x video bytes"].concat();
-    let tweet = json!({
-        "__typename": "Tweet",
-        "text": "Hello world",
-        "mediaDetails": [{
-            "type": "video",
-            "video_info": { "variants": [
-                { "content_type": "video/mp4", "bitrate": 832000, "url": server.url("/x.mp4") },
-            ]},
-        }],
-    });
-    server.route("/tweet-result", tweet.to_string(), 0);
-    server.route("/x.mp4", clip, 0);
-    let run = start_task(
-        &server,
-        Task {
-            url: "https://x.com/someone/status/1234567890123456789/video/1".into(),
-            file_name: "mine.mp4".into(),
-            suggested_name: Some("mine.mp4".into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    run.result.as_ref().unwrap();
-    assert_eq!(run.task.lock().unwrap().file_name, "mine.mp4");
-}
-
 #[test]
 fn production_endpoints_are_the_public_apis() {
     let sites = Sites::default();
@@ -591,3 +527,5 @@ fn production_endpoints_are_the_public_apis() {
     assert_eq!(sites.x.as_str(), "https://cdn.syndication.twimg.com/");
     assert_eq!(sites.chunk, 10 << 20);
 }
+
+mod x;
