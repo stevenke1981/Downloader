@@ -215,7 +215,11 @@ impl Transfer {
             let total = response.content_length();
             let mut prefix = Vec::new();
             while prefix.len() < 512 {
-                let Some(chunk) = response.chunk().await.map_err(net)? else {
+                let Some(chunk) = response
+                    .chunk()
+                    .await
+                    .map_err(|e| format!("media body: {}", net(e)))?
+                else {
                     break;
                 };
                 self.limit(chunk.len()).await;

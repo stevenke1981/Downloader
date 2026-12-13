@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- An X post video falls back to the next lower resolution, and finally to the HLS stream, when a variant fails to download (for example HTTP 403 or 404). The task log names each fallback.
+
+### Fixed
+- **Videos of promoted X posts (ads) download.** Their video is only in the post's card, so they failed with `x: tweet has no video`.
+
 ## 0.10.0 — 2026-12-13
 
 ### Added

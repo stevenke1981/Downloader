@@ -554,6 +554,108 @@ async fn x_post_video_is_downloaded_and_named() {
     );
 }
 
+/// A post whose variants are `/vid/1920x1080/top.mp4`, `/vid/1280x720/mid.mp4` and
+/// the playlist `/pl/list.m3u8`, best first.
+fn x_variants_tweet(server: &Server) -> Value {
+    json!({
+        "__typename": "Tweet",
+        "text": "Fallback",
+        "card": {"binding_values": {"unified_card": {"type": "STRING", "string_value": json!({
+            "media_entities": {"13_1": {"type": "video", "video_info": {"variants": [
+                {"content_type": "application/x-mpegURL", "url": server.url("/pl/list.m3u8")},
+                {"content_type": "video/mp4", "bitrate": 2176000,
+                 "url": server.url("/vid/1280x720/mid.mp4")},
+                {"content_type": "video/mp4", "bitrate": 10368000,
+                 "url": server.url("/vid/1920x1080/top.mp4")},
+            ]}}}
+        }).to_string()}}},
+    })
+}
+
+#[tokio::test]
+async fn x_falls_back_to_the_next_variant_when_one_fails() {
+    let server = server().await;
+    let clip = [&[0, 0, 0, 12][..], b"ftypmp42", &[0; 4], b"720p bytes"].concat();
+    server.route("/tweet-result", x_variants_tweet(&server).to_string(), 0);
+    // `/vid/1920x1080/top.mp4` is not routed: the server answers 404.
+    server.route("/vid/1280x720/mid.mp4", clip.clone(), 0);
+    let run = start(
+        &server,
+        "https://x.com/someone/status/1234567890123456789",
+        DownloadKind::Auto,
+    )
+    .await;
+    run.result.as_ref().unwrap();
+    assert_eq!(run.payload(), [("Fallback.mp4".to_string(), clip)]);
+    assert!(log_has(
+        &run,
+        "X: 1080p failed (media HTTP 404 Not Found); trying 720p"
+    ));
+    let seen: Vec<String> = server
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.0.clone())
+        .collect();
+    assert!(
+        seen[1].starts_with("GET /vid/1920x1080/top.mp4 "),
+        "{seen:?}"
+    );
+    assert!(
+        seen[2].starts_with("GET /vid/1280x720/mid.mp4 "),
+        "{seen:?}"
+    );
+    assert_eq!(seen.len(), 3, "the playlist is not requested: {seen:?}");
+}
+
+#[tokio::test]
+async fn x_reports_the_last_error_when_every_variant_fails() {
+    let server = server().await;
+    server.route("/tweet-result", x_variants_tweet(&server).to_string(), 0);
+    // Not media: the 720p variant answers with plain text, the playlist is missing.
+    server.route("/vid/1280x720/mid.mp4", "not a video", 0);
+    let run = start(
+        &server,
+        "https://x.com/someone/status/1234567890123456789",
+        DownloadKind::Auto,
+    )
+    .await;
+    assert_eq!(run_error(&run), "media HTTP 404 Not Found");
+    assert!(log_has(
+        &run,
+        "X: 1080p failed (media HTTP 404 Not Found); trying 720p"
+    ));
+    assert!(log_has(
+        &run,
+        "X: 720p failed (response is not a recognized media container); trying HLS"
+    ));
+    assert!(run.payload().is_empty());
+    assert_eq!(server.seen.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn only_media_failures_try_the_next_x_variant() {
+    for error in [
+        "media HTTP 403 Forbidden",
+        "media request failed: connection refused",
+        "media body: error decoding response body",
+        "media response ended before its Content-Length",
+        "response is not a recognized media container",
+    ] {
+        assert!(super::media_failure(error), "{error}");
+    }
+    for error in [
+        "media completion cancelled",
+        "not enough disk space: need 2 GB, 1 GB free",
+        "file exists: C:\\x\\a.mp4",
+        "cannot complete staged media: access denied",
+        "Access is denied. (os error 5)",
+    ] {
+        assert!(!super::media_failure(error), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn site_title_does_not_replace_a_chosen_name() {
     let server = server().await;
