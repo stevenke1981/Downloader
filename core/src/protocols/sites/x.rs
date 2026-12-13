@@ -356,16 +356,20 @@ fn label(url: &reqwest::Url, bitrate: u64) -> String {
     }
 }
 
-/// HTTPS URLs on `twimg.com` or one of its subdomains, or on the `base` origin.
+/// HTTPS URLs on `twimg.com` or one of its subdomains on the default port, or on the
+/// `base` origin. URLs with user info are never trusted.
 fn trusted_url(raw: &str, base: Option<&reqwest::Url>) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(raw).ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
     if base.is_some_and(|b| b.origin() == url.origin()) {
         return Some(url);
     }
     let trusted_host = url
         .host_str()
         .is_some_and(|h| h == "twimg.com" || h.ends_with(".twimg.com"));
-    (url.scheme() == "https" && trusted_host).then_some(url)
+    (url.scheme() == "https" && url.port().is_none() && trusted_host).then_some(url)
 }
 
 /// First line of the tweet text without trailing t.co links, at most 80 characters.
