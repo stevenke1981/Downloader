@@ -70,11 +70,7 @@ impl Transfer {
         if let Some(id) = x::status_id(url) {
             let video = x::resolve(&self.ctx.protocol_client, &sites.x, &id).await?;
             self.name(video.title.as_deref());
-            self.task
-                .lock()
-                .unwrap()
-                .append_log(format!("X post video resolved ({} bit/s)", video.bitrate));
-            self.http(video.url).await?;
+            self.x_variants(&video.variants).await?;
             return Ok(true);
         }
         if let Some(target) = facebook::target(url) {
@@ -82,6 +78,37 @@ impl Transfer {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Download the first X variant that works, best first. A media fetch failure moves
+    /// on to the next variant; cancellation and local errors (disk space, an existing
+    /// file, the filesystem) end the download at once. All failing returns the last error.
+    async fn x_variants(&self, variants: &[x::XVariant]) -> Result<(), String> {
+        let mut variants = variants.iter().peekable();
+        if let Some(first) = variants.peek() {
+            self.log(&format!("X post video resolved ({} bit/s)", first.bitrate));
+        }
+        while let Some(variant) = variants.next() {
+            let error = match self.http(variant.url.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
+            };
+            match variants.peek() {
+                Some(next) if !self.ctx.cancel.is_cancelled() && media_failure(&error) => {
+                    self.log(&format!(
+                        "X: {} failed ({error}); trying {}",
+                        variant.label, next.label
+                    ));
+                    let mut task = self.task.lock().unwrap();
+                    task.total = None;
+                    if let Some(segment) = task.segments.first_mut() {
+                        segment.pos = 0;
+                    }
+                }
+                _ => return Err(error),
+            }
+        }
+        Err("x: tweet has no video".into())
     }
 
     /// Use a sanitized title as the payload file stem. Until publication, the task
@@ -371,6 +398,13 @@ impl Transfer {
         }
         Ok(bytes)
     }
+}
+
+/// Whether `error` from [`Transfer::http`] is about the fetched media (HTTP status,
+/// network, body, not a media container), so another variant may still work.
+fn media_failure(error: &str) -> bool {
+    (error.starts_with("media ") && error != "media completion cancelled")
+        || error == "response is not a recognized media container"
 }
 
 async fn close(mut file: tokio::fs::File, total: u64) -> Result<u64, String> {
