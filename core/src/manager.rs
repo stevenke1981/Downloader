@@ -102,6 +102,7 @@ impl Manager {
             if matches!(t.status, Status::Downloading | Status::Verifying) {
                 t.status = Status::Queued;
             }
+            normalize_loaded(t, &settings);
         }
         let next = tasks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
         let client = settings
@@ -161,6 +162,16 @@ impl Manager {
             inner,
             rt: Arc::new(RuntimeOwner(Some(rt))),
         }
+    }
+}
+
+/// A saved task's name and folder come from a file anyone could have edited: keep the name a
+/// single path component, and give a task without a folder the configured one rather than the
+/// working directory.
+fn normalize_loaded(t: &mut Task, settings: &Settings) {
+    t.file_name = t.safe_name();
+    if t.dir.as_os_str().is_empty() {
+        t.dir = settings.folder_for_name(&t.display_name(), t.category);
     }
 }
 
