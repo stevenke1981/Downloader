@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 mod disposition;
-pub use disposition::name_from_disposition;
+pub use disposition::{header_text, name_from_disposition};
 
 pub fn human_size(n: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];

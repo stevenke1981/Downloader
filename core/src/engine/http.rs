@@ -171,7 +171,11 @@ pub(super) async fn probe(
         drive_download,
         etag: hdr(&resp, ETAG).filter(|e| !e.starts_with("W/")),
         last_modified: hdr(&resp, LAST_MODIFIED),
-        name: hdr(&resp, CONTENT_DISPOSITION).and_then(|d| util::name_from_disposition(&d)),
+        // Not `hdr`: the file name may arrive as raw UTF-8, which `to_str` rejects.
+        name: resp
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .and_then(|d| util::name_from_disposition(&util::header_text(d.as_bytes()))),
         ..Default::default()
     };
     p.checksums = checksum::from_headers(resp.headers(), st.as_u16() == 200);
