@@ -135,6 +135,9 @@ pub(crate) async fn download(
             }
         };
         drop(exchanges); // Close the remaining metadata connections.
+        // A magnet's metadata reaches us only after librqbit accepted it.
+        source::check_layout(metadata.info.info())
+            .map_err(|e| format!("invalid torrent metadata: {e}"))?;
         for file in metadata.info.iter_file_details() {
             let path = file.filename.to_pathbuf();
             if file.attrs().symlink || file.symlink_path.is_some() || path.as_os_str().is_empty()

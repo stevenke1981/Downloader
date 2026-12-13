@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 — 2026-12-13
 
 ### Added
 - **GitHub links** ([docs/cli.md](docs/cli.md)): a repository, folder (`/tree/...`), release page or archive link downloads as a ZIP. Links to a renamed branch or repository follow GitHub's own redirect.
@@ -8,6 +8,7 @@
 - Sort the download list by clicking a column header; click again to reverse.
 - Export unfinished downloads to a file and import them (added paused) from the app.
 - Sizes accept a `T` unit and are exact for large whole numbers.
+- `dlxctl register-browser [HOST_EXE]` and `dlxctl unregister-browser` ([docs/cli.md](docs/cli.md#browser-extension)) register or remove the browser connector for Chrome, Brave, Edge and Chromium from the command line, without the app or installer. Without a path, the `downloader-host` next to `dlxctl` is used. With `--json`, `register-browser` prints the manifest paths it wrote.
 
 ### Changed
 - Downloads with several connections are faster on fast links: data is written to disk in parallel, and on NTFS the file is no longer filled with zeros first.
@@ -17,6 +18,7 @@
 - Importing a large queue checks, saves and starts downloads once instead of per entry.
 
 ### Fixed
+- **YouTube downloads work again.** The ANDROID and IOS clients now need a proof-of-origin token: googlevideo served only about the first minute of their streams and refused the rest. Streams now come from the VISIONOS, IOS_PRODUCER and ANDROID_VR clients, in that order. Video is the H.264 (up to 1080p) and AAC pair muxed in process; these clients do not offer the 360p muxed stream, and the download no longer needs it.
 - **Deleting an unfinished YouTube, X or other non-HTTP download together with its file no longer deletes an older file of the same name.** The list no longer opens that older file either, and the `failed` hook event does not name it.
 - A resumed download whose saved progress did not match the `.part` file, or a retry after the server stopped supporting ranges, could publish a damaged file. Progress is now checked against the file, and the download restarts when it does not fit.
 - Magnet links no longer stall for up to two minutes when a peer drops the first metadata connection.
@@ -24,6 +26,17 @@
 - File names from `Content-Disposition` follow RFC 6266 (quoted names with `;`, `filename*`), and long or reserved Windows names are handled in every case.
 - A Facebook cookie is sent only to the site the link belongs to.
 - YouTube and X downloads show the title in the download list as soon as it is known, instead of the link's last path segment (for example `1` for `x.com/…/video/1`) until the file was published. The category (Video, Music) is set at the same time. A name you give is kept.
+- **A download list (`downloads.json`) entry whose name contains `..` or an absolute path no longer writes or publishes outside the download folder**, and the list no longer opens a path outside it.
+- **A malformed `.torrent` file** (for example with a piece length of 0, file lengths that overflow, or a piece-hash count that does not match its size) now fails that download with an `invalid torrent descriptor` error instead of closing the app, `dlx` or `dlxctl serve`.
+- A download added with an empty folder (`"dir": ""` from the remote API or an import), or a saved download without a folder, is saved to the configured download folder instead of the program's working directory.
+- A referer with a line break is refused when the download is added (`invalid referer`) instead of making every request fail.
+- A file name sent as raw UTF-8 in `Content-Disposition` (for example `filename="中文.txt"`) is no longer ignored in favour of the name from the link; bytes that are not valid UTF-8 become `_`. `filename*` also accepts the `us-ascii` charset.
+- A Google Drive HTML attachment with a non-ASCII name is no longer reported as "file unavailable".
+- A local program that connected to the app's browser hand-off port and sent nothing kept that connection open forever. Such a connection is now dropped after 5 seconds.
+
+### Known limits
+- A magnet link whose peers serve metadata with a piece length of 0 can still close the program: that metadata is checked inside the torrent library before Downloader sees it.
+
 
 ## 0.9.0 — 2026-11-27
 

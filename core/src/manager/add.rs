@@ -47,6 +47,11 @@ impl Manager {
         {
             return Err("invalid user agent".into());
         }
+        if let Some(referer) = &d.referer
+            && reqwest::header::HeaderValue::from_str(referer).is_err()
+        {
+            return Err("invalid referer".into());
+        }
         if d.mirrors.len() > 8 {
             return Err("invalid mirrors: at most 8 are allowed".into());
         }
@@ -93,7 +98,12 @@ impl Manager {
             id,
             url: d.url.trim().to_string(),
             kind: d.kind,
-            dir: d.dir.unwrap_or_else(|| s.folder_for_name(&name, cat)),
+            // An empty folder (`"dir": ""` from the remote API or an import) would mean the
+            // working directory.
+            dir: d
+                .dir
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .unwrap_or_else(|| s.folder_for_name(&name, cat)),
             connections: d
                 .connections
                 .unwrap_or_else(|| rule.map_or(s.max_connections, |r| r.connections))

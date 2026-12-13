@@ -120,7 +120,11 @@ fn choose_name(
         }
         None => p.name.clone(),
     };
-    let name = suggested.or(server).unwrap_or_else(|| "download".into());
+    let name = suggested
+        .or(server)
+        .map(|n| util::sanitize(&n))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "download".into());
     // A leftover .part (possibly another task's) is never reused, whatever the policy.
     let policy = if t.dir.join(format!("{name}.part")).exists() {
         ConflictPolicy::Rename

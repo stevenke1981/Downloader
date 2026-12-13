@@ -32,7 +32,35 @@ pub(crate) struct Client {
     pub android_sdk: Option<u32>,
 }
 
+/// Clients whose streams need neither a proof-of-origin (PO) token nor the player
+/// JavaScript, most preferred first (after yt-dlp, 2026.12). ANDROID and IOS were dropped:
+/// without a PO token googlevideo answers only about the first minute of their adaptive
+/// streams and then refuses every later range. VISIONOS sometimes meets a bot check that
+/// IOS_PRODUCER passes. None of them offers the muxed itag 18, so video is the split
+/// H.264 and AAC pair muxed in process.
 pub(crate) const CLIENTS: &[Client] = &[
+    Client {
+        name: "VISIONOS",
+        id: 101,
+        version: "1.02",
+        user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        device_make: "Apple",
+        device_model: "RealityDevice17,1",
+        os_name: "visionOS",
+        os_version: "26.5.23O471",
+        android_sdk: None,
+    },
+    Client {
+        name: "IOS_PRODUCER",
+        id: 92,
+        version: "0.147.945",
+        user_agent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        device_make: "Apple",
+        device_model: "iPhone16,2",
+        os_name: "iPhone",
+        os_version: "18.3.2.22D82",
+        android_sdk: None,
+    },
     Client {
         name: "ANDROID_VR",
         id: 28,
@@ -43,28 +71,6 @@ pub(crate) const CLIENTS: &[Client] = &[
         os_name: "Android",
         os_version: "12L",
         android_sdk: Some(32),
-    },
-    Client {
-        name: "ANDROID",
-        id: 3,
-        version: "20.10.38",
-        user_agent: "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-        device_make: "Google",
-        device_model: "Pixel 8",
-        os_name: "Android",
-        os_version: "14",
-        android_sdk: Some(34),
-    },
-    Client {
-        name: "IOS",
-        id: 5,
-        version: "20.10.4",
-        user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-        device_make: "Apple",
-        device_model: "iPhone16,2",
-        os_name: "iPhone",
-        os_version: "18.3.2.22D82",
-        android_sdk: None,
     },
 ];
 
@@ -262,6 +268,7 @@ fn request_body(spec: &Client, id: &str) -> Value {
         "deviceModel": spec.device_model,
         "osName": spec.os_name,
         "osVersion": spec.os_version,
+        "userAgent": spec.user_agent,
         "hl": "en",
         "gl": "US",
     });

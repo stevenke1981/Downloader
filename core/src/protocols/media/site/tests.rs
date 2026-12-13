@@ -276,15 +276,20 @@ fn fragmented_video() -> Vec<u8> {
 async fn youtube_split_streams_are_muxed_and_named_after_the_title() {
     let server = server().await;
     let (video, audio) = (fragmented_video(), mp3::tests::fragmented_silence());
-    server.route(
-        "/youtubei/v1/player",
-        player(&server, &video, &audio, b"").to_string(),
-        0,
-    );
+    // Like every client that needs no PO token: no muxed itag 18 is offered.
+    let mut json = player(&server, &video, &audio, b"");
+    json["streamingData"]["formats"] = json!([]);
+    server.route("/youtubei/v1/player", json.to_string(), 0);
     server.route("/v.mp4", video.clone(), 0);
     // The probe and the first range both fail once with HTTP 500.
     server.route("/a.m4a", audio.clone(), 2);
-    let run = start(&server, WATCH, DownloadKind::Auto).await;
+    // A user agent saved with the task (an older client's) is not used for media.
+    let task = Task {
+        url: WATCH.into(),
+        user_agent: Some("com.google.ios.youtube/20.10.4".into()),
+        ..Default::default()
+    };
+    let run = start_task(&server, task).await;
     assert_eq!(run.result.as_ref().unwrap(), &Outcome::Completed);
     let files = run.payload();
     assert_eq!(files.len(), 1);
@@ -457,28 +462,32 @@ async fn youtube_audio_falls_back_to_the_muxed_streams_aac_track() {
 async fn youtube_tries_the_next_client_when_streams_are_limited() {
     let server = server().await;
     let (video, audio) = (fragmented_video(), mp3::tests::fragmented_silence());
-    // ANDROID_VR (28) offers only limited adaptive streams; ANDROID (3) serves full ones.
+    // VISIONOS (101) offers only limited adaptive streams; IOS_PRODUCER (92) serves
+    // full ones.
     let mut limited = player(&server, &video, &audio, b"");
     limited["streamingData"]["formats"] = json!([]);
-    limited["streamingData"]["adaptiveFormats"][0]["url"] = json!(server.url("/vr.mp4"));
-    server.route("/youtubei/v1/player#28", limited.to_string(), 0);
+    limited["streamingData"]["adaptiveFormats"][0]["url"] = json!(server.url("/limited.mp4"));
+    server.route("/youtubei/v1/player#101", limited.to_string(), 0);
     let mut full = player(&server, &video, &audio, b"");
     full["streamingData"]["formats"] = json!([]);
-    server.route("/youtubei/v1/player#3", full.to_string(), 0);
-    server.gated("/vr.mp4", video.clone(), 100);
+    server.route("/youtubei/v1/player#92", full.to_string(), 0);
+    server.gated("/limited.mp4", video.clone(), 100);
     server.route("/v.mp4", video, 0);
     server.route("/a.m4a", audio, 0);
     let run = start(&server, WATCH, DownloadKind::Auto).await;
     run.result.as_ref().unwrap();
     assert_eq!(run.payload()[0].0, "My Clip_ part_1.mp4");
-    assert!(log_has(&run, "YouTube (ANDROID_VR): streams are limited"));
-    assert!(log_has(&run, "YouTube (ANDROID): downloading H.264 video"));
+    assert!(log_has(&run, "YouTube (VISIONOS): streams are limited"));
+    assert!(log_has(
+        &run,
+        "YouTube (IOS_PRODUCER): downloading H.264 video"
+    ));
     let seen = server.seen.lock().unwrap();
-    let android = CLIENTS[1].user_agent;
+    let producer = CLIENTS[1].user_agent;
     assert!(
         seen.iter()
-            .filter(|(l, _, _)| l.contains("/v.mp4"))
-            .all(|(_, _, agent)| agent.as_deref() == Some(android))
+            .filter(|(l, _, _)| l.contains("/v.mp4") || l.contains("/a.m4a"))
+            .all(|(_, _, agent)| agent.as_deref() == Some(producer))
     );
 }
 
@@ -495,7 +504,7 @@ async fn youtube_reports_when_no_stream_is_fully_downloadable() {
     let error = run_error(&run);
     assert_eq!(
         error,
-        "YouTube: no fully downloadable stream (clients tried: ANDROID_VR, ANDROID, IOS)"
+        "YouTube: no fully downloadable stream (clients tried: VISIONOS, IOS_PRODUCER, ANDROID_VR)"
     );
     assert!(!error.contains("token"));
     let seen = server.seen.lock().unwrap();

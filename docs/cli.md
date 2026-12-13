@@ -62,7 +62,7 @@ dlx --audio https://youtu.be/dQw4w9WgXcQ              # AAC audio converted in-p
 dlx https://x.com/someone/status/1234567890123456789  # highest-bitrate mp4 of the post
 ```
 
-YouTube streams that need the website's signature JavaScript are skipped. Before downloading, the end of each chosen stream is probed with a small range request: googlevideo often serves HD (adaptive) streams only for about the first minute to clients without a proof-of-origin token, and then the 360p muxed stream (itag 18) is used instead (for `--audio`, its AAC track is converted). Clients are tried in order (ANDROID_VR, ANDROID, IOS). When none gives a fully downloadable stream the error is `YouTube: no fully downloadable stream (clients tried: ANDROID_VR, ANDROID, IOS)`, and an unplayable video reports YouTube's reason (`YouTube: <reason>`, exit 1). X errors start with `x: `. Connection failures and timeouts of these lookups exit 3 (network). `--audio` with any other link fails before any request with `unsupported link for audio: audio download supports YouTube links only` (exit 2). Built-in site resolvers take these links before any resolver module.
+YouTube streams that need the website's signature JavaScript are skipped. Before downloading, the end of each chosen stream is probed with a small range request: googlevideo serves streams only for about the first minute to clients that need a proof-of-origin token, and then the 360p muxed stream (itag 18) is used instead when the client offers one (for `--audio`, its AAC track is converted), or else the next client is asked. Clients are tried in order (VISIONOS, IOS_PRODUCER, ANDROID_VR); they need no proof-of-origin token but offer no muxed stream, so video is the H.264 and AAC pair muxed in process. Media requests use the user agent of the client that returned the streams. When none gives a fully downloadable stream the error is `YouTube: no fully downloadable stream (clients tried: VISIONOS, IOS_PRODUCER, ANDROID_VR)`, and an unplayable video reports YouTube's reason (`YouTube: <reason>`, exit 1). X errors start with `x: `. Connection failures and timeouts of these lookups exit 3 (network). `--audio` with any other link fails before any request with `unsupported link for audio: audio download supports YouTube links only` (exit 2). Built-in site resolvers take these links before any resolver module.
 
 ### dlx --json
 
@@ -155,6 +155,8 @@ Remote errors keep the server's text in `message` (for example `HTTP 401 Unautho
 | `modules approve ID [--sha256 HEX]` | (local) | Stores the SHA-256 of `<data-dir>/modules/ID/module.json`. With `--sha256`, approval is refused unless the file has that hash (as `modules list` shows it). Any later edit to that file disables the module |
 | `modules revoke ID`, `modules enable`, `modules disable` | (local) | Edit settings. A running app notices on its next settings save: a revocation or disable on disk wins, so it is not undone. The app applies it fully after a restart |
 | `generate-token` | (local) | Prints a new 256-bit token |
+| `register-browser [HOST_EXE]` | (local) | Registers the browser connector for the current user (see [Browser extension](#browser-extension)) |
+| `unregister-browser` | (local) | Removes that registration. Entries that are already gone are not an error |
 
 Local commands that edit settings write `settings.json` and apply the next time the manager starts. Approvals are never accepted from the remote API or from an import file.
 
@@ -168,6 +170,24 @@ dlxctl --json export > queue.json
 dlxctl modules approve example-resolver
 dlxctl modules approve example-resolver --sha256 <hex>   # only if module.json has this hash
 ```
+
+### Browser extension
+
+`dlxctl register-browser` registers the Native Messaging host that lets the Chrome, Brave and Edge extension hand downloads to the app, the same registration the app's Settings and the installer make. It needs no running manager and changes only the current user's configuration.
+
+- `HOST_EXE` is the path to `downloader-host` (`downloader-host.exe` on Windows). A relative path is taken from the current folder. Without it, the `downloader-host` next to `dlxctl` is used. A missing file fails with `File not found: PATH` (exit 1) before anything is written.
+- Windows: the host manifest `io.github.stevenke1981.downloader.json` is written to the state folder (`DOWNLOADER_STATE_DIR`, else `%APPDATA%\Downloader`; `--data-dir` does not change it) and registered under `HKCU` for Chrome, Edge, Brave and Chromium, in both the 32-bit and 64-bit registry views.
+- Linux and macOS: the manifest is written to the `NativeMessagingHosts` folder of Chrome, Brave, Edge and Chromium in your profile (`~/.config/...` or `~/Library/Application Support/...`).
+- The registration is read back and checked before the command succeeds.
+
+Human output is `Registered browser native messaging host.` or `Unregistered browser native messaging host.` With `--json`, `register-browser` returns the manifest paths it wrote and `unregister-browser` returns `true`:
+
+```json
+{"ok":true,"data":["C:\\Users\\me\\AppData\\Roaming\\Downloader\\io.github.stevenke1981.downloader.json"]}
+{"ok":true,"data":true}
+```
+
+The host identifier is shared by every Downloader installation, so the last registration wins. Run `dlxctl unregister-browser` before you remove an installation that was registered this way.
 
 ## Diagnose and discover
 

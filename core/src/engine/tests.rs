@@ -174,3 +174,38 @@ fn tiling_is_exact() {
         assert_eq!(check_tiling(&segs, total), Err(why.into()), "{segs:?}");
     }
 }
+
+#[path = "../../tests/server/mod.rs"]
+mod server;
+
+#[tokio::test]
+async fn a_raw_utf8_disposition_names_the_published_file() {
+    let data = server::test_data(64 << 10);
+    let s = server::start(data.clone(), true, 0).await;
+    let name = "中文 報告.txt";
+    s.headers.lock().unwrap().push((
+        "Content-Disposition".into(),
+        format!("attachment; filename=\"{name}\""),
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let task = Arc::new(Mutex::new(Task {
+        url: s.url("file.bin"),
+        dir: dir.path().into(),
+        connections: 2,
+        status: Status::Downloading,
+        ..Default::default()
+    }));
+    let ctx = Ctx {
+        client: crate::Settings::default().build_client().unwrap(),
+        protocol_client: crate::Settings::default().build_protocol_client().unwrap(),
+        global: Arc::new(RateLimiter::new(0)),
+        local: Arc::new(RateLimiter::new(0)),
+        retries: 2,
+        cancel: CancellationToken::new(),
+        verify: false,
+    };
+    assert_eq!(run(task.clone(), ctx).await.unwrap(), Outcome::Completed);
+    assert_eq!(task.lock().unwrap().file_name, name);
+    assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), data);
+    assert!(!dir.path().join("file.bin").exists());
+}

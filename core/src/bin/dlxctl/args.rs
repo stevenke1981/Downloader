@@ -136,6 +136,14 @@ pub enum Command {
         command: ModuleCommand,
     },
     GenerateToken,
+    /// Register the Chrome/Brave/Edge native messaging host for the current user.
+    RegisterBrowser {
+        /// Path to downloader-host (default: the one next to dlxctl).
+        #[arg(value_name = "HOST_EXE")]
+        host: Option<PathBuf>,
+    },
+    /// Remove the current user's browser native messaging host registration.
+    UnregisterBrowser,
     /// Check the state directory, settings, token, remote endpoint, modules and binaries.
     Doctor {
         /// Also test reachability of the supported download sites.

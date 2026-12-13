@@ -153,3 +153,55 @@ impl Swarm {
         self.session.stop().await;
     }
 }
+
+/// A bencoded `.torrent` whose info dictionary holds `entries`, given as
+/// `(key, bencoded value)`; bencode wants the keys sorted.
+pub(super) fn descriptor(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut entries = entries.to_vec();
+    entries.sort_by_key(|(key, _)| *key);
+    let mut out = b"d4:infod".to_vec();
+    for (key, value) in entries {
+        out.extend(format!("{}:{key}", key.len()).bytes());
+        out.extend(value);
+    }
+    out.extend(b"ee");
+    out
+}
+
+pub(super) fn int(value: u64) -> Vec<u8> {
+    format!("i{value}e").into_bytes()
+}
+
+pub(super) fn string(value: &[u8]) -> Vec<u8> {
+    let mut out = format!("{}:", value.len()).into_bytes();
+    out.extend(value);
+    out
+}
+
+/// A multi-file `files` list with one file per length.
+pub(super) fn files(lengths: &[u64]) -> Vec<u8> {
+    let mut out = b"l".to_vec();
+    for (index, length) in lengths.iter().enumerate() {
+        out.extend(b"d6:length");
+        out.extend(int(*length));
+        out.extend(b"4:pathl");
+        out.extend(string(format!("f{index}.bin").as_bytes()));
+        out.extend(b"ee");
+    }
+    out.push(b'e');
+    out
+}
+
+/// A layout with `hashes` piece hashes, single-file for one length.
+pub(super) fn layout(lengths: &[u64], piece_length: u64, hashes: usize) -> Vec<u8> {
+    let mut entries = vec![
+        ("name", string(b"layout")),
+        ("piece length", int(piece_length)),
+        ("pieces", string(&vec![0x5a; hashes * 20])),
+    ];
+    match lengths {
+        [length] => entries.push(("length", int(*length))),
+        _ => entries.push(("files", files(lengths))),
+    }
+    descriptor(&entries)
+}

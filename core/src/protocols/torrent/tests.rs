@@ -441,3 +441,105 @@ async fn cancellation_interrupts_stalled_magnet_metadata_exchange() {
     );
     peer.abort();
 }
+
+/// Why `check_layout` exists: librqbit's own validation divides by the piece
+/// length, and the release build turns that panic into a process abort.
+#[test]
+fn librqbit_validation_panics_on_zero_piece_length() {
+    let bytes = fixture::layout(&[5], 0, 1);
+    let torrent = librqbit::torrent_from_bytes(&bytes).unwrap();
+    let info = torrent.info.data.clone();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        info.validate().is_ok()
+    }));
+    assert!(
+        result.is_err(),
+        "librqbit no longer panics; recheck check_layout"
+    );
+}
+
+#[test]
+fn valid_layouts_pass_both_checks() {
+    for (lengths, piece_length, hashes) in [
+        (&[5][..], 16 * 1024, 1),
+        (&[32 * 1024][..], 16 * 1024, 2),
+        (&[16 * 1024, 1][..], 16 * 1024, 2),
+        (&[0, 7, 0][..], 4, 2),
+    ] {
+        let bytes = fixture::layout(lengths, piece_length, hashes);
+        let torrent = librqbit::torrent_from_bytes(&bytes).unwrap();
+        assert_eq!(
+            source::check_layout(&torrent.info.data),
+            Ok(()),
+            "{lengths:?}"
+        );
+        assert!(torrent.info.data.clone().validate().is_ok(), "{lengths:?}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_layouts_fail_the_download_instead_of_the_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let zero = "piece length is zero";
+    let hashes = "piece hashes do not match";
+    for (name, bytes, reason) in [
+        ("zero piece length", fixture::layout(&[5], 0, 1), zero),
+        (
+            "zero piece length, no data",
+            fixture::layout(&[0], 0, 0),
+            zero,
+        ),
+        (
+            "length overflow",
+            fixture::layout(&[u64::MAX, 2], 16 * 1024, 1),
+            "64 bits",
+        ),
+        (
+            "too many hashes",
+            fixture::layout(&[5], 16 * 1024, 2),
+            hashes,
+        ),
+        (
+            "too few hashes",
+            fixture::layout(&[16 * 1024 + 1], 16 * 1024, 1),
+            hashes,
+        ),
+        (
+            "partial hash",
+            fixture::descriptor(&[
+                ("length", fixture::int(5)),
+                ("name", fixture::string(b"x")),
+                ("piece length", fixture::int(16 * 1024)),
+                ("pieces", fixture::string(&[0; 21])),
+            ]),
+            hashes,
+        ),
+        ("no data", fixture::layout(&[0, 0], 16 * 1024, 0), "no data"),
+        // 16385 pieces of 2^18 blocks each overflow librqbit's u32 block index.
+        (
+            "too many blocks",
+            fixture::layout(&[16385 * u64::from(u32::MAX)], u32::MAX.into(), 16385),
+            "more blocks",
+        ),
+    ] {
+        // Every case must parse, or this would only test the bencode decoder.
+        let torrent = librqbit::torrent_from_bytes(&bytes).unwrap();
+        let rejected = source::check_layout(&torrent.info.data).unwrap_err();
+        assert!(rejected.contains(reason), "{name}: {rejected}");
+        let path = dir
+            .path()
+            .join(format!("{}.torrent", name.replace([' ', ','], "-")));
+        tokio::fs::write(&path, &bytes).await.unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        let ctx = context(Arc::new(RateLimiter::new(0)), Arc::new(RateLimiter::new(0)));
+        let error = download(task(path.to_string_lossy().into_owned()), ctx, stage.path())
+            .await
+            .expect_err(name);
+        assert_eq!(error, format!("invalid torrent descriptor: {rejected}"));
+        assert_eq!(
+            crate::util::error_code(&error),
+            "invalid",
+            "{name}: {error}"
+        );
+    }
+}
