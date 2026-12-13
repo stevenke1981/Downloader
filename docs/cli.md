@@ -155,6 +155,8 @@ Remote errors keep the server's text in `message` (for example `HTTP 401 Unautho
 | `modules approve ID [--sha256 HEX]` | (local) | Stores the SHA-256 of `<data-dir>/modules/ID/module.json`. With `--sha256`, approval is refused unless the file has that hash (as `modules list` shows it). Any later edit to that file disables the module |
 | `modules revoke ID`, `modules enable`, `modules disable` | (local) | Edit settings. A running app notices on its next settings save: a revocation or disable on disk wins, so it is not undone. The app applies it fully after a restart |
 | `generate-token` | (local) | Prints a new 256-bit token |
+| `register-browser [HOST_EXE]` | (local) | Registers the browser connector for the current user (see [Browser extension](#browser-extension)) |
+| `unregister-browser` | (local) | Removes that registration. Entries that are already gone are not an error |
 
 Local commands that edit settings write `settings.json` and apply the next time the manager starts. Approvals are never accepted from the remote API or from an import file.
 
@@ -168,6 +170,24 @@ dlxctl --json export > queue.json
 dlxctl modules approve example-resolver
 dlxctl modules approve example-resolver --sha256 <hex>   # only if module.json has this hash
 ```
+
+### Browser extension
+
+`dlxctl register-browser` registers the Native Messaging host that lets the Chrome, Brave and Edge extension hand downloads to the app, the same registration the app's Settings and the installer make. It needs no running manager and changes only the current user's configuration.
+
+- `HOST_EXE` is the path to `downloader-host` (`downloader-host.exe` on Windows). A relative path is taken from the current folder. Without it, the `downloader-host` next to `dlxctl` is used. A missing file fails with `File not found: PATH` (exit 1) before anything is written.
+- Windows: the host manifest `io.github.stevenke1981.downloader.json` is written to the state folder (`DOWNLOADER_STATE_DIR`, else `%APPDATA%\Downloader`; `--data-dir` does not change it) and registered under `HKCU` for Chrome, Edge, Brave and Chromium, in both the 32-bit and 64-bit registry views.
+- Linux and macOS: the manifest is written to the `NativeMessagingHosts` folder of Chrome, Brave, Edge and Chromium in your profile (`~/.config/...` or `~/Library/Application Support/...`).
+- The registration is read back and checked before the command succeeds.
+
+Human output is `Registered browser native messaging host.` or `Unregistered browser native messaging host.` With `--json`, `register-browser` returns the manifest paths it wrote and `unregister-browser` returns `true`:
+
+```json
+{"ok":true,"data":["C:\\Users\\me\\AppData\\Roaming\\Downloader\\io.github.stevenke1981.downloader.json"]}
+{"ok":true,"data":true}
+```
+
+The host identifier is shared by every Downloader installation, so the last registration wins. Run `dlxctl unregister-browser` before you remove an installation that was registered this way.
 
 ## Diagnose and discover
 

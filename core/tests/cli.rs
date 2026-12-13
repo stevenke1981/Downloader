@@ -1,6 +1,11 @@
 //! End-to-end checks for the agent-facing CLIs: NDJSON from dlx, the dlxctl JSON envelope and exit codes.
 mod server;
 
+#[path = "cli/browser.rs"]
+mod browser;
+#[path = "cli/unicode.rs"]
+mod unicode;
+
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
