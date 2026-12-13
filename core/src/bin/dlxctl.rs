@@ -4,6 +4,8 @@ mod cli;
 
 #[path = "dlxctl/args.rs"]
 mod args;
+#[path = "dlxctl/browser.rs"]
+mod browser;
 #[path = "dlxctl/doctor.rs"]
 mod doctor;
 #[path = "dlxctl/local.rs"]
@@ -106,6 +108,8 @@ fn run(args: Args) -> Result<(), CliError> {
         Command::Automation { command } => local::automation(&dir, json, command)?,
         Command::Modules { command } => modules_command(&dir, json, command)?,
         Command::Wait { ids, timeout } => queue::wait(json, token, &endpoint_text, ids, timeout)?,
+        Command::RegisterBrowser { host } => browser::register(json, host)?,
+        Command::UnregisterBrowser => browser::unregister(json)?,
         command => queue::remote_command(json, token, &endpoint_text, command)?,
     }
     Ok(())

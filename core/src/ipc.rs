@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
+/// A command must arrive within this time of connecting (or of the previous reply);
+/// otherwise the connection is dropped, so an idle local client cannot hold it forever.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct AddRequest {
@@ -120,7 +124,9 @@ pub fn serve(
                 let (r, mut w) = sock.into_split();
                 // Bound per connection. A "download all links" batch can exceed 1 MiB, and the native host accepts up to 4 MiB.
                 let mut lines = tokio::io::BufReader::new(r.take(8 << 20)).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                while let Ok(Ok(Some(line))) =
+                    tokio::time::timeout(REQUEST_TIMEOUT, lines.next_line()).await
+                {
                     // A wrong token closes the connection after the error reply.
                     let (reply, close) = match serde_json::from_str::<Envelope>(&line) {
                         Ok(env) if ct_eq(&env.token, &token) => (handler(env.command), false),
@@ -203,4 +209,39 @@ pub fn default_state_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("Downloader")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::time::Instant;
+
+    #[test]
+    fn idle_connection_is_dropped_and_does_not_block_others() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let ep = serve(rt.handle(), dir.path(), |_| Reply::ok()).unwrap();
+        let started = Instant::now();
+        let mut idle = TcpStream::connect(("127.0.0.1", ep.port)).unwrap();
+        idle.set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        // Another client is served while the idle one holds its connection.
+        assert!(send(&ep, Command::Ping).unwrap().ok);
+        // The idle client never sends a command, so the server closes it after REQUEST_TIMEOUT.
+        let mut buf = [0u8; 16];
+        let n = idle.read(&mut buf).unwrap_or(0);
+        let waited = started.elapsed();
+        assert_eq!(n, 0, "expected the server to close the idle connection");
+        assert!(
+            waited >= REQUEST_TIMEOUT - Duration::from_millis(500),
+            "closed too early: {waited:?}"
+        );
+        assert!(
+            waited < Duration::from_secs(20),
+            "closed too late: {waited:?}"
+        );
+        // The server still answers afterwards.
+        assert!(send(&ep, Command::Ping).unwrap().ok);
+    }
 }
